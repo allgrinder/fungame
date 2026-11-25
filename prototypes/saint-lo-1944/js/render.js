@@ -1,0 +1,163 @@
+// PROTOTYPE - NOT FOR PRODUCTION
+// Question: Macht es Spaß, Truppen in Echtzeit über ein echtes Wegenetz zu verteilen, wenn die Gefechte realistisch-autonom ablaufen?
+// Date: 2026-11-25
+// Draws the simulation: soldiers (instanced), MG teams, tanks and wrecks; turns the sim's
+// one-step events into effects and sound.
+'use strict';
+const Units = (() => {
+  let scene, sold = {}, mgs = {}, tanks = new Map(), wrecks = [], cap = 900;
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), s3 = new THREE.Vector3(), col = new THREE.Color();
+  let vr0 = 5; const vr = () => { vr0 = (vr0 * 1664525 + 1013904223) >>> 0; return vr0 / 4294967296; };
+  function init(sc) {
+    scene = sc;
+    for (const side of ['us', 'de']) {
+      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
+      sold[side] = new THREE.InstancedMesh(Models.soldier(side), mat, cap);
+      sold[side].castShadow = true; sold[side].receiveShadow = true; sold[side].frustumCulled = false;
+      sold[side].instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      for (let i = 0; i < cap; i++) sold[side].setColorAt(i, col.setRGB(1, 1, 1));
+      scene.add(sold[side]);
+      mgs[side] = new THREE.InstancedMesh(Models.mg(side), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.4 }), 60);
+      mgs[side].castShadow = true; mgs[side].frustumCulled = false; scene.add(mgs[side]);
+    }
+  }
+  let scale = 1;
+  function setScale(s) { scale = s; }
+  function manPos(sq, m, out) {
+    const x = sq.x + m.ox, z = sq.z + m.oz;
+    return out.set(x, World.height(x, z), z);
+  }
+  // world position of a squad's shooter, for tracers and muzzle flashes
+  function muzzleOf(sq, out) {
+    if (sq.type === 'tank') {
+      const t = tanks.get(sq.id); const a = sq.heading + sq.turret, L = sq.side === 'us' ? 4.0 : 5.2;
+      return out.set(sq.x + Math.cos(a) * L * scale, World.height(sq.x, sq.z) + 2.4 * scale, sq.z + Math.sin(a) * L * scale);
+    }
+    const live = sq.men.filter(m => m.alive); const m = live[(vr() * live.length) | 0] || sq.men[0];
+    manPos(sq, m, out); out.y += (m.prone > 0.5 ? 0.4 : 1.3) * scale; return out;
+  }
+  function targetOf(sq, out) {
+    if (sq.type === 'tank') return out.set(sq.x, World.height(sq.x, sq.z) + 1.5 * scale, sq.z);
+    const live = sq.men.filter(m => m.alive); const m = live[(vr() * live.length) | 0] || sq.men[0];
+    manPos(sq, m, out); out.x += (vr() - 0.5) * 3; out.z += (vr() - 0.5) * 3; out.y += 0.5; return out;
+  }
+
+  function sync(S, t) {
+    const n = { us: 0, de: 0 }, nm = { us: 0, de: 0 };
+    const put = (side, x, y, z, yaw, prone, bob, tint) => {
+      if (n[side] >= cap) return;
+      e.set(0, -yaw, prone * -Math.PI / 2 * 0.97, 'YXZ'); q.setFromEuler(e);
+      v.set(x, y + bob + prone * 0.25 * scale, z); s3.set(scale, scale, scale);
+      m4.compose(v, q, s3); sold[side].setMatrixAt(n[side], m4);
+      sold[side].setColorAt(n[side], col.setRGB(tint, tint, tint)); n[side]++;
+    };
+    for (const sq of S.squads) {
+      if (sq.type === 'tank') continue;
+      const yawBase = sq.heading;
+      sq.men.forEach((m, i) => {
+        if (!m.alive) return;
+        const x = sq.x + m.ox, z = sq.z + m.oz, y = World.height(x, z);
+        const walk = sq.moving && m.prone < 0.5 ? Math.abs(Math.sin(t * 9 + m.ph)) * 0.08 * scale : 0;
+        put(sq.side, x, y, z, yawBase + (i % 3 - 1) * 0.15, m.prone, walk, 1);
+      });
+      if (sq.type === 'mg' && nm[sq.side] < 60) {
+        const live = sq.men.find(m => m.alive);
+        if (live) {
+          const x = sq.x + live.ox + Math.cos(sq.heading) * 1.2 * scale, z = sq.z + live.oz + Math.sin(sq.heading) * 1.2 * scale;
+          e.set(0, -sq.heading, 0); q.setFromEuler(e); v.set(x, World.height(x, z), z); s3.set(scale, scale, scale);
+          m4.compose(v, q, s3); mgs[sq.side].setMatrixAt(nm[sq.side]++, m4);
+        }
+      }
+    }
+    for (const c of S.corpses) {
+      const fade = Math.min(1, (S.t - c.t) / 2);
+      put(c.side, c.x, World.height(c.x, c.z) - 0.15 * fade * scale, c.z, c.h, 1, 0, 0.55);
+    }
+    for (const side of ['us', 'de']) {
+      sold[side].count = n[side]; sold[side].instanceMatrix.needsUpdate = true; if (sold[side].instanceColor) sold[side].instanceColor.needsUpdate = true;
+      mgs[side].count = nm[side]; mgs[side].instanceMatrix.needsUpdate = true;
+    }
+    // tanks
+    const seen = new Set();
+    for (const sq of S.squads) {
+      if (sq.type !== 'tank') continue;
+      seen.add(sq.id);
+      let tk = tanks.get(sq.id);
+      if (!tk) { tk = sq.side === 'us' ? Models.sherman() : Models.panzer4(); tanks.set(sq.id, tk); scene.add(tk.group); tk.vis = { x: sq.x, z: sq.z, h: sq.heading }; }
+      // smooth the hull on the slope: pitch and roll from the ground under the tracks
+      const k = 0.25; tk.vis.x += (sq.x - tk.vis.x) * k; tk.vis.z += (sq.z - tk.vis.z) * k;
+      let dh = Math.atan2(Math.sin(sq.heading - tk.vis.h), Math.cos(sq.heading - tk.vis.h)); tk.vis.h += dh * 0.15;
+      const x = tk.vis.x, z = tk.vis.z, h = tk.vis.h, ca = Math.cos(h), sa = Math.sin(h), L = 2.6 * scale, W = 1.3 * scale;
+      const yf = World.height(x + ca * L, z + sa * L), yb = World.height(x - ca * L, z - sa * L);
+      const yl = World.height(x - sa * W, z + ca * W), yr = World.height(x + sa * W, z - ca * W);
+      tk.group.position.set(x, (yf + yb + yl + yr) / 4 - 0.05, z);
+      tk.group.rotation.set(0, 0, 0); tk.group.rotateY(-h);
+      tk.group.rotateZ(Math.atan2(yf - yb, 2 * L)); tk.group.rotateX(Math.atan2(yl - yr, 2 * W));
+      tk.group.scale.setScalar(scale);
+      tk.turret.rotation.y = -sq.turret;
+      if (sq.moving && vr() < 0.35) FX.dust(x - ca * L, z - sa * L);
+    }
+    for (const [id, tk] of tanks) if (!seen.has(id)) {
+      // leave a burnt-out wreck where it died
+      tk.group.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); o.material.color = new THREE.Color(0.22, 0.2, 0.18); o.material.map = o.material.map; } });
+      tk.turret.rotation.y += 0.6; tk.gun.rotation.z = -0.12;
+      wrecks.push(tk); tanks.delete(id);
+    }
+  }
+
+  // turn the sim's events into light, smoke, tracers and sound
+  const A = new THREE.Vector3(), B = new THREE.Vector3();
+  const TR = { us: [1.0, 0.45, 0.25], de: [1.0, 0.85, 0.5] };
+  function events(S, focus) {
+    const byId = id => S.squads.find(q => q.id === id);
+    const dist = (x, z) => Math.hypot(x - focus.x, z - focus.z);
+    for (const ev of S.fx) {
+      const sh = ev.from ? byId(ev.from) : null, tg = ev.to ? byId(ev.to) : null;
+      switch (ev.k) {
+        case 'rifle': if (sh && tg) {
+          for (let i = 0; i < Math.min(3, ev.n); i++) { muzzleOf(sh, A); FX.muzzle(A, B.set(tg.x - sh.x, 0, tg.z - sh.z).normalize(), false); }
+          Sound.play('rifle', dist(sh.x, sh.z), 0, { n: ev.n });
+        } break;
+        case 'mg': case 'coax': if (sh && tg) {
+          for (let i = 0; i < 4; i++) { muzzleOf(sh, A); targetOf(tg, B); if (i % 2 === 0) FX.tracer(A.clone(), B.clone(), TR[sh.side], 650, 12); }
+          muzzleOf(sh, A); FX.muzzle(A, B.sub(A).normalize(), false);
+          Sound.play(sh.side === 'de' && ev.k === 'mg' ? 'mg_de' : 'mg_us', dist(sh.x, sh.z), 0);
+        } break;
+        case 'cannon': if (sh) {
+          muzzleOf(sh, A);
+          const dir = new THREE.Vector3(Math.cos(sh.heading + sh.turret), 0, Math.sin(sh.heading + sh.turret));
+          FX.muzzle(A, dir, true);
+          if (tg) {
+            targetOf(tg, B); if (ev.x !== undefined) B.set(ev.x, World.height(ev.x, ev.z) + 0.5, ev.z);
+            if (!ev.hit) { B.x += (vr() - 0.5) * 30; B.z += (vr() - 0.5) * 30; B.y = World.height(B.x, B.z); }
+            FX.tracer(A.clone(), B.clone(), [1, 0.75, 0.4], 800, 22);
+            if (!ev.ap || !ev.hit) setTimeout(() => FX.explosion(B.x, B.z, false), 250);
+          }
+          Sound.play('cannon', dist(sh.x, sh.z), 0);
+        } break;
+        case 'at': if (sh && tg) {
+          muzzleOf(sh, A); targetOf(tg, B); FX.tracer(A.clone(), B.clone(), [1, 0.6, 0.3], 120, 8);
+          FX.muzzle(A, B.clone().sub(A).normalize(), false); Sound.play('at', dist(sh.x, sh.z), 0);
+          if (!ev.hit) setTimeout(() => FX.explosion(B.x + 6, B.z + 4, false), 500);
+        } break;
+        case 'armor':
+          B.set(ev.x, World.height(ev.x, ev.z) + 2, ev.z);
+          FX.flash(B, ev.through ? 700 : 300, 60, 0.1, ev.through ? 0xffaa44 : 0xffffff);
+          FX.muzzle(B, new THREE.Vector3(0, 1, 0), ev.through);
+          Sound.play(ev.through ? 'cannon' : 'clang', dist(ev.x, ev.z), 0); break;
+        case 'shell': FX.explosion(ev.x, ev.z, ev.big); Sound.play('shell', dist(ev.x, ev.z), 0); break;
+        case 'smoke': FX.smokeScreen(ev.x, ev.z); Sound.play('at', dist(ev.x, ev.z), 0); break;
+        case 'brewup': FX.brewup(ev.x, ev.z); Sound.play('shell', dist(ev.x, ev.z), 0); break;
+        case 'radio': Sound.play('radio', 0, 0); break;
+        case 'captured': Sound.play('ui', 0, 0, { f: ev.side === 'us' ? 880 : 330 }); break;
+      }
+    }
+    S.fx.length = 0;
+  }
+  function clear() {
+    for (const tk of tanks.values()) scene.remove(tk.group);
+    for (const tk of wrecks) scene.remove(tk.group);
+    tanks.clear(); wrecks = [];
+  }
+  return { init, sync, events, setScale, clear, get scale() { return scale; } };
+})();

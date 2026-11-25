@@ -1,0 +1,1 @@
+Nearest game: Company of Heroes; this one differs in that you never steer single squads: you send shares of a garrison from node to node along a real 1944 road network (Galcon-style), fights resolve on their own with hedge line-of-sight, suppression and angle-dependent armour, and supply flows only to nodes still connected to your HQ, so encirclement is the main weapon.

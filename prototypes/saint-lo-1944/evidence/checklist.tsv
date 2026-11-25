@@ -1,0 +1,23 @@
+L1	pass	evidence/dev-a.png	bocage greens and ocher fields, dark hedge banks, stone houses with slate roofs, low sun shadows, haze and film grade; every unit its own 3D model
+L2	pass	evidence/dev-battle.png	cover/suppression (CoH), share-sending (Galcon), warm-cool grade
+L3	pass	evidence/dev-low.png	angled camera, pan, Q/E rotate, wheel zoom down to eye level
+F1	pass	js/world.js:height	real Terrarium/EU-DEM elevation with the Vire valley and the plateau north of town
+F2	pass	assets/map-data.js	OSM unreachable: roads routed over the real terrain, labelled on the title screen
+F3	pass	js/sim.js:supply/capture	8 nodes on road edges, capture rings, supply only to nodes connected to the HQ
+F4	pass	evidence/figures.png	rifles, MG teams, Sherman / Panzer IV each modelled
+F5	pass	js/sim.js:fight,armourHit	hedge and building cover, suppression and pinning, armour by facing and obliquity, corpses stay
+F6	pass	js/ai.js	buys, defends threatened nodes, counterattacks, mortars clusters
+F7	pass	js/sim.js:callArty,callSmoke	cooldown bars in the command bar
+F8	pass	evidence/dev-battle.png	shadows, haze, smoke, tracers, persistent craters (scar map)
+S1	pass	js/sim.js:route	units move only along road edges
+S2	pass	js/sim.js:capture	nodes taken and lost
+S3	pass	js/sim.js:fight	see F5
+S4	pass	js/ai.js	see F6
+M1	pass	index.html:scenes.title	title flies low over hedges; first hint on start
+M2	pass	index.html:HINTS	click village then target, columns march, ring fills and the emblem changes
+M3	not_assessed	-	depends on how the fight plays out; needs a person to play
+M4	pass	-	marker only
+C1	pass	config.js:ai_first_attack	first counterattack after 90 s
+C2	pass	config.js:ai_tank_time	Panzer IV from minute 4
+C3	pass	js/sim.js:supply	cut nodes lose supply and fire at 55 %
+C4	pass	-	marker only

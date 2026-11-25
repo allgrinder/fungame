@@ -1,0 +1,638 @@
+// PROTOTYPE - NOT FOR PRODUCTION
+// Question: Macht es Spaß, Truppen in Echtzeit über ein echtes Wegenetz zu verteilen, wenn die Gefechte realistisch-autonom ablaufen?
+// Date: 2026-11-25
+// The world: real terrain from MAPDATA, ground shading with Poly Haven detail textures,
+// the Vire, hedgerows, trees, Norman stone farms and the ruins of Saint-Lô, sky and light.
+'use strict';
+const World = (() => {
+  const M = window.MAPDATA;
+  const G = M.G, SX = M.SX, SY = M.SY;
+  const DX = SX / (G - 1), DZ = SY / (G - 1);
+  // ---- heights -------------------------------------------------------------------------
+  const raw = atob(M.heights);
+  const H = new Float32Array(G * G);
+  for (let i = 0; i < G * G; i++) H[i] = (raw.charCodeAt(2 * i) | (raw.charCodeAt(2 * i + 1) << 8)) / 20 - 10;
+  function height(x, z) {
+    let c = (x + SX / 2) / DX, r = (z + SY / 2) / DZ;
+    c = Math.min(Math.max(c, 0), G - 1.001); r = Math.min(Math.max(r, 0), G - 1.001);
+    const c0 = c | 0, r0 = r | 0, fc = c - c0, fr = r - r0, i = r0 * G + c0;
+    return H[i] * (1 - fc) * (1 - fr) + H[i + 1] * fc * (1 - fr) + H[i + G] * (1 - fc) * fr + H[i + G + 1] * fc * fr;
+  }
+  const inside = (x, z, m = 0) => Math.abs(x) < SX / 2 - m && Math.abs(z) < SY / 2 - m;
+
+  // ---- line of sight / cover grid (4 m cells): 1 hedge, 2 building, 3 wood, 4 water ------
+  const CELL = 4, GW = Math.ceil(SX / CELL), GH = Math.ceil(SY / CELL);
+  const occ = new Uint8Array(GW * GH);
+  const cellOf = (x, z) => { const c = ((x + SX / 2) / CELL) | 0, r = ((z + SY / 2) / CELL) | 0; return (c < 0 || r < 0 || c >= GW || r >= GH) ? -1 : r * GW + c; };
+  function mark(x, z, v, rad = 0) {
+    for (let dz = -rad; dz <= rad; dz += CELL) for (let dx = -rad; dx <= rad; dx += CELL) {
+      const k = cellOf(x + dx, z + dz); if (k >= 0 && occ[k] < v) occ[k] = v;
+    }
+  }
+  const HG = M.hedges;
+  for (let i = 0; i < HG.length; i += 3) {
+    const x = HG[i], z = HG[i + 1], a = HG[i + 2], ca = Math.cos(a), sa = Math.sin(a);
+    for (let t = -4; t <= 4; t += 2) mark(x + ca * t, z + sa * t, 1);
+  }
+  const TR = M.trees;
+  for (let i = 0; i < TR.length; i += 4) if (TR[i + 3] === 3) mark(TR[i], TR[i + 1], 3);
+  for (const b of M.buildings) mark(b[0], b[1], 2, Math.max(b[3], b[4]) * 0.4);
+  const coverAt = (x, z) => { const k = cellOf(x, z); return k < 0 ? 0 : occ[k]; };
+  // Line of sight with eye height: terrain, hedges (about 3 m of bank and bush), woods and
+  // buildings block it. Bocage made most fights short; this is why.
+  function los(ax, az, bx, bz, eyeA = 1.6, eyeB = 1.4) {
+    const ha = height(ax, az) + eyeA, hb = height(bx, bz) + eyeB;
+    const d = Math.hypot(bx - ax, bz - az); if (d < 30) return true;
+    const n = Math.ceil(d / 6);
+    for (let i = 1; i < n; i++) {
+      const t = i / n, x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+      const ly = ha + (hb - ha) * t, gy = height(x, z);
+      if (gy > ly) return false;
+      const s = t * d, e = (1 - t) * d;
+      if (s < 14 || e < 14) continue;               // the hedge you stand behind is your cover, not a wall
+      const o = coverAt(x, z);
+      if (o === 1 && gy + 3.0 > ly) return false;
+      if ((o === 3 || o === 2) && gy + 8 > ly) return false;
+    }
+    return true;
+  }
+
+  // ---- textures ---------------------------------------------------------------------------
+  function img(src) { const i = new Image(); i.src = src; return i; }
+  function tex(src, repeat, srgb = true) {
+    const t = new THREE.Texture(img(src));
+    t.image.onload = () => { t.needsUpdate = true; };
+    if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; }
+    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.anisotropy = 8;
+    return t;
+  }
+  // scars: craters and burns painted at runtime onto a canvas the ground shader reads
+  const scarCanvas = document.createElement('canvas'); scarCanvas.width = scarCanvas.height = 1024;
+  const scarCtx = scarCanvas.getContext('2d');
+  scarCtx.fillStyle = '#000'; scarCtx.fillRect(0, 0, 1024, 1024);
+  const scarTex = new THREE.CanvasTexture(scarCanvas); scarTex.colorSpace = THREE.NoColorSpace;
+  let scarDirty = false;
+  function scar(x, z, r, strength = 1) {
+    const u = (x + SX / 2) / SX * 1024, v = (z + SY / 2) / SY * 1024, R = Math.max(1.5, r / SX * 1024);
+    const g = scarCtx.createRadialGradient(u, v, 0, u, v, R);
+    g.addColorStop(0, `rgba(255,${(200 * strength) | 0},0,${0.9 * strength})`);
+    g.addColorStop(0.55, `rgba(200,${(120 * strength) | 0},0,${0.6 * strength})`);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    scarCtx.globalCompositeOperation = 'lighter';
+    scarCtx.fillStyle = g; scarCtx.beginPath(); scarCtx.arc(u, v, R, 0, 7); scarCtx.fill();
+    scarCtx.globalCompositeOperation = 'source-over';
+    scarDirty = true;
+  }
+
+  const GLSL_NOISE = `
+    float hash3(vec3 p){ p = fract(p*0.3183099+vec3(.1,.2,.3)); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+    float vnoise(vec3 x){ vec3 i=floor(x), f=fract(x); f=f*f*(3.0-2.0*f);
+      return mix(mix(mix(hash3(i),hash3(i+vec3(1,0,0)),f.x),mix(hash3(i+vec3(0,1,0)),hash3(i+vec3(1,1,0)),f.x),f.y),
+                 mix(mix(hash3(i+vec3(0,0,1)),hash3(i+vec3(1,0,1)),f.x),mix(hash3(i+vec3(0,1,1)),hash3(i+vec3(1,1,1)),f.x),f.y),f.z); }`;
+
+  // ---- ground material ---------------------------------------------------------------------
+  function groundMaterial() {
+    const T = window.TEX;
+    const mat = new THREE.MeshStandardMaterial({ map: tex(T.color), roughness: 0.95, metalness: 0 });
+    const U = {
+      maskMap: { value: tex(T.mask, false, false) }, scarMap: { value: scarTex },
+      grassD: { value: tex(T.grass_d, true) }, grassN: { value: tex(T.grass_n, true, false) },
+      dirtD: { value: tex(T.dirt_d, true) }, dirtN: { value: tex(T.dirt_n, true, false) },
+      gravD: { value: tex(T.gravel_d, true) }, gravN: { value: tex(T.gravel_n, true, false) },
+      rubD: { value: tex(T.rubble_d, true) }, rubN: { value: tex(T.rubble_n, true, false) },
+    };
+    mat.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, U);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vWXZ;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWXZ = (modelMatrix * vec4(transformed,1.0)).xz;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+        varying vec2 vWXZ;
+        uniform sampler2D maskMap, scarMap, grassD, grassN, dirtD, dirtN, gravD, gravN, rubD, rubN;
+        ${GLSL_NOISE}
+        vec3 detN; float roadW;`)
+        .replace('#include <map_fragment>', `
+          vec4 macro = texture2D(map, vMapUv);
+          vec3 mk = texture2D(maskMap, vMapUv).rgb;
+          vec2 sc = texture2D(scarMap, vMapUv).rg;
+          vec2 uvA = vWXZ / 7.0, uvB = vWXZ / 23.0 + 0.37;
+          vec3 g = mix(texture2D(grassD, uvA).rgb, texture2D(grassD, uvB).rgb, 0.45);
+          vec3 d = mix(texture2D(dirtD, uvA).rgb, texture2D(dirtD, uvB).rgb, 0.4);
+          vec3 r = texture2D(gravD, vWXZ / 5.0).rgb;
+          vec3 u = texture2D(rubD, vWXZ / 6.0).rgb;
+          // detail as relative brightness around each texture's mean, so the macro colour stays
+          vec3 detail = g / vec3(0.30, 0.27, 0.16);
+          detail = mix(detail, d / vec3(0.31, 0.25, 0.17), mk.g * 0.75);
+          float lumD = dot(detail, vec3(0.333));
+          vec3 col = macro.rgb * mix(vec3(1.0), vec3(lumD) * 0.55 + detail * 0.45, 0.85);
+          col = mix(col, r * 1.05, mk.r * 0.75);
+          float rub = clamp(mk.b + sc.g * 0.9, 0.0, 1.0);
+          col = mix(col, u * vec3(1.15, 1.08, 1.0), rub * 0.8);
+          col = mix(col, col * 0.25, clamp(sc.r * 1.2, 0.0, 0.85));                   // crater scorch
+          float far = vnoise(vec3(vWXZ * 0.004, 0.0));
+          col *= (0.9 + 0.2 * far) * 1.32;
+          float lc = dot(col, vec3(0.333)); col = mix(vec3(lc), col, 1.18);
+          diffuseColor.rgb *= col;
+          roadW = mk.r;
+          vec3 nG = texture2D(grassN, uvA).xyz * 2.0 - 1.0;
+          vec3 nD = texture2D(dirtN, uvA).xyz * 2.0 - 1.0;
+          vec3 nR = texture2D(gravN, vWXZ / 5.0).xyz * 2.0 - 1.0;
+          vec3 nU = texture2D(rubN, vWXZ / 6.0).xyz * 2.0 - 1.0;
+          detN = mix(mix(mix(nG, nD, mk.g * 0.75), nR, mk.r), nU, rub);`)
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+          normal = normalize(normal + (viewMatrix * vec4(detN.x, 0.0, -detN.y, 0.0)).xyz * 0.55);`)
+        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+          roughnessFactor = mix(0.97, 0.85, roadW);`);
+    };
+    return mat;
+  }
+
+  // ---- foliage material: lumpy leaf shading by world-space noise ---------------------------
+  function foliageMaterial(opts = {}) {
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, ...opts });
+    mat.onBeforeCompile = sh => {
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWP;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          vec4 wpp = vec4(transformed, 1.0);
+          #ifdef USE_INSTANCING
+            wpp = instanceMatrix * wpp;
+          #endif
+          vWP = (modelMatrix * wpp).xyz;`);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vWP;\n${GLSL_NOISE}`)
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          float lf = vnoise(vWP * 1.7) * 0.6 + vnoise(vWP * 4.3) * 0.4;
+          float big = vnoise(vWP * 0.12);
+          diffuseColor.rgb *= 0.62 + 0.62 * lf;
+          diffuseColor.rgb *= mix(vec3(0.92, 1.0, 0.86), vec3(1.08, 1.02, 0.9), big);`)
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+          vec3 pn = vec3(vnoise(vWP*2.1)-0.5, vnoise(vWP*2.1+7.1)-0.5, vnoise(vWP*2.1+3.3)-0.5);
+          normal = normalize(normal + (viewMatrix * vec4(pn, 0.0)).xyz * 1.4);`);
+    };
+    return mat;
+  }
+
+  // ---- geometry helpers ----------------------------------------------------------------------
+  // merge non-indexed geometries that carry position, normal and optional color / uv
+  function merge(geos0) {
+    const geos = geos0.map(g => g.index ? g.toNonIndexed() : g);
+    let n = 0; for (const g of geos) n += g.attributes.position.count;
+    const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Float32Array(n * 3), uv = new Float32Array(n * 2);
+    let o = 0;
+    for (const g of geos) {
+      const c = g.attributes.position.count;
+      pos.set(g.attributes.position.array, o * 3);
+      if (!g.attributes.normal) g.computeVertexNormals();
+      nor.set(g.attributes.normal.array, o * 3);
+      if (g.attributes.color) col.set(g.attributes.color.array, o * 3); else col.fill(1, o * 3, (o + c) * 3);
+      if (g.attributes.uv) uv.set(g.attributes.uv.array, o * 2);
+      o += c;
+    }
+    const out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    out.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    out.computeBoundingSphere(); out.computeBoundingBox();
+    return out;
+  }
+  function paint(g, r, gg, b, jitter = 0, rnd = Math.random) {
+    g = g.index ? g.toNonIndexed() : g;
+    const c = new Float32Array(g.attributes.position.count * 3);
+    for (let i = 0; i < c.length; i += 3) { const j = 1 + (rnd() - 0.5) * jitter; c[i] = r * j; c[i + 1] = gg * j; c[i + 2] = b * j; }
+    g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+    return g;
+  }
+  function lumpy(g, amt, seed) {
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+      const k = 1 + amt * (Math.sin(x * 3.1 + seed) * Math.sin(y * 2.7 + seed * 1.3) * Math.sin(z * 3.7 + seed * 0.7));
+      p.setXYZ(i, x * k, y * k, z * k);
+    }
+    g.computeVertexNormals(); return g;
+  }
+  // deterministic scenery randomness (not gameplay)
+  let vs = 12345; const vr = () => { vs = (vs * 1664525 + 1013904223) >>> 0; return vs / 4294967296; };
+
+  // ---- build ------------------------------------------------------------------------------
+  const CH = 8; // chunks per side for culling
+  const chunkOf = (x, z) => {
+    const cx = Math.min(CH - 1, Math.max(0, ((x + SX / 2) / SX * CH) | 0));
+    const cz = Math.min(CH - 1, Math.max(0, ((z + SY / 2) / SY * CH) | 0));
+    return cz * CH + cx;
+  };
+
+  function buildTerrain(scene) {
+    const geo = new THREE.PlaneGeometry(SX, SY, G - 1, G - 1);
+    geo.rotateX(-Math.PI / 2);
+    const p = geo.attributes.position;
+    for (let i = 0; i < p.count; i++) p.setY(i, height(p.getX(i), p.getZ(i)));
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, groundMaterial());
+    mesh.receiveShadow = true; mesh.name = 'terrain';
+    scene.add(mesh);
+    // a wide apron beyond the map edge so the horizon never shows a cliff
+    const ap = new THREE.Mesh(new THREE.RingGeometry(Math.max(SX, SY) * 0.7, 30000, 64, 1),
+      new THREE.MeshStandardMaterial({ color: 0x55653a, roughness: 1 }));
+    ap.rotation.x = -Math.PI / 2; ap.position.y = 40; scene.add(ap);
+    const ap2 = new THREE.Mesh(new THREE.PlaneGeometry(SX + 4000, SY + 4000), ap.material);
+    ap2.rotation.x = -Math.PI / 2; ap2.position.y = 0; scene.add(ap2);
+    return mesh;
+  }
+
+  function buildRiver(scene) {
+    const R = M.river, w = M.riverW / 2 + 3;
+    const pos = [], uv = [], idx = [];
+    let acc = 0;
+    for (let i = 0; i < R.length; i++) {
+      const a = R[Math.max(0, i - 1)], b = R[Math.min(R.length - 1, i + 1)];
+      const ang = Math.atan2(b[1] - a[1], b[0] - a[0]), nx = -Math.sin(ang), nz = Math.cos(ang);
+      if (i) acc += Math.hypot(R[i][0] - R[i - 1][0], R[i][1] - R[i - 1][1]);
+      const y = R[i][2] + 0.6;
+      pos.push(R[i][0] + nx * w, y, R[i][1] + nz * w, R[i][0] - nx * w, y, R[i][1] - nz * w);
+      uv.push(0, acc / 20, 1, acc / 20);
+      if (i) { const k = i * 2; idx.push(k - 2, k - 1, k, k - 1, k + 1, k); }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx); g.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({ color: 0x2c3a2c, roughness: 0.06, metalness: 0.3, transparent: true, opacity: 0.92 });
+    mat.userData.time = { value: 0 };
+    mat.onBeforeCompile = sh => {
+      sh.uniforms.uTime = mat.userData.time;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWP2;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWP2 = (modelMatrix * vec4(transformed,1.0)).xyz;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vWP2;\nuniform float uTime;\n${GLSL_NOISE}`)
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+          vec3 q = vec3(vWP2.xz * 0.35, uTime * 0.4);
+          vec3 q2 = vec3(vWP2.xz * 1.3, uTime * 0.9);
+          float n1 = vnoise(q) + 0.5 * vnoise(q2);
+          float n2 = vnoise(q + 5.2) + 0.5 * vnoise(q2 + 3.1);
+          normal = normalize(normal + (viewMatrix * vec4((n1 - 0.75) * 0.35, 0.0, (n2 - 0.75) * 0.35, 0.0)).xyz);`);
+    };
+    const m = new THREE.Mesh(g, mat); m.receiveShadow = true; scene.add(m);
+    return mat;
+  }
+
+  function buildHedges(scene) {
+    // each hedge piece: an earth bank with a lumpy bush ridge on top, 8.4 m long, merged per chunk
+    const per = Array.from({ length: CH * CH }, () => []);
+    for (let i = 0; i < HG.length; i += 3) per[chunkOf(HG[i], HG[i + 1])].push(i);
+    const mat = foliageMaterial();
+    // profile across the hedge (x across, y up), bank then bush
+    const prof = [[-2.0, -0.6, 0], [-1.7, 0.6, 0], [-2.1, 1.3, 1], [-1.9, 3.0, 1], [-1.1, 4.4, 1], [0.2, 4.9, 1], [1.3, 4.3, 1], [2.0, 2.9, 1], [2.1, 1.2, 1], [1.7, 0.6, 0], [2.0, -0.6, 0]];
+    const bankC = [0.2, 0.19, 0.12], bushC = [0.085, 0.13, 0.045];
+    for (let c = 0; c < per.length; c++) {
+      const list = per[c]; if (!list.length) continue;
+      const P = [], C = [];
+      for (const i of list) {
+        const x = HG[i], z = HG[i + 1], a = HG[i + 2], ca = Math.cos(a), sa = Math.sin(a);
+        const nx = -sa, nz = ca, L = 4.3;
+        const k1 = 0.75 + vr() * 0.55, k2 = 0.75 + vr() * 0.55, wide = 0.85 + vr() * 0.35;
+        const ring = (t, k) => prof.map(([px, py, bush]) => {
+          const yy = py < 0 ? py : (bush ? 1.0 + (py - 1.0) * k : py);
+          const wx = x + ca * t + nx * px * wide, wz = z + sa * t + nz * px * wide;
+          return [wx, height(wx, wz) + yy, wz, bush];
+        });
+        const r0 = ring(-L, k1), r1 = ring(L, k2);
+        const tint = 0.8 + vr() * 0.4, olive = vr();
+        for (let j = 0; j < prof.length - 1; j++) {
+          const q = [r0[j], r1[j], r1[j + 1], r0[j], r1[j + 1], r0[j + 1]];
+          for (const v of q) {
+            P.push(v[0], v[1], v[2]);
+            const b = v[3] ? bushC : bankC;
+            C.push(b[0] * tint * (1 + olive * 0.25), b[1] * tint, b[2] * tint * (1 - olive * 0.2));
+          }
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+      g.computeVertexNormals();
+      const m = new THREE.Mesh(g, mat); m.castShadow = true; m.receiveShadow = true;
+      scene.add(m);
+    }
+  }
+
+  function treeGeometry() {
+    // canopy: three overlapping lumpy blobs; trunk: a tapered cylinder
+    const parts = [];
+    const blobs = [[0, 7.2, 0, 3.6], [1.9, 6.1, 0.8, 2.7], [-1.6, 6.4, -1.0, 2.9], [0.4, 8.9, -0.4, 2.4]];
+    blobs.forEach(([x, y, z, r], i) => {
+      const g = lumpy(new THREE.IcosahedronGeometry(r, 1), 0.22, i * 2.3);
+      // radial normals: a canopy reads as a soft mass of leaves, not as facets
+      const P = g.attributes.position, Nn = g.attributes.normal;
+      for (let k = 0; k < P.count; k++) { const nx = P.getX(k), ny = P.getY(k) + r * 0.25, nz = P.getZ(k), l = Math.hypot(nx, ny, nz) || 1; Nn.setXYZ(k, nx / l, ny / l, nz / l); }
+      g.translate(x, y, z); parts.push(paint(g, 0.12, 0.18, 0.065, 0.35, vr));
+    });
+    const t = new THREE.CylinderGeometry(0.22, 0.42, 5.4, 6, 1, true); t.translate(0, 2.7, 0);
+    parts.push(paint(t, 0.24, 0.2, 0.16, 0.1, vr));
+    return merge(parts);
+  }
+
+  function buildTrees(scene) {
+    const geo = treeGeometry();
+    const mat = foliageMaterial();
+    const per = Array.from({ length: CH * CH }, () => []);
+    for (let i = 0; i < TR.length; i += 4) per[chunkOf(TR[i], TR[i + 1])].push(i);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), e = new THREE.Euler();
+    const col = new THREE.Color();
+    // kinds: 0 hedgerow oak, 1 apple (orchard), 2 poplar, 3 wood
+    const tints = [[1, 1, 1], [1.12, 1.18, 0.9], [0.95, 1.08, 0.95], [0.82, 0.92, 0.82]];
+    for (const list of per) {
+      if (!list.length) continue;
+      const im = new THREE.InstancedMesh(geo, mat, list.length);
+      list.forEach((i, k) => {
+        const x = TR[i], z = TR[i + 1], sc = TR[i + 2], kind = TR[i + 3];
+        let sx = sc, sy = sc, sz = sc;
+        if (kind === 1) { sx *= 0.55; sz *= 0.55; sy *= 0.42; }
+        if (kind === 2) { sx *= 0.42; sz *= 0.42; sy *= 1.55; }
+        if (kind === 3) { sy *= 1.12 + vr() * 0.3; }
+        e.set((vr() - 0.5) * 0.08, vr() * 6.28, (vr() - 0.5) * 0.08);
+        q.setFromEuler(e); s.set(sx, sy, sz); p.set(x, height(x, z) - 0.3, z);
+        m4.compose(p, q, s); im.setMatrixAt(k, m4);
+        const t = tints[kind], j = 0.85 + vr() * 0.3;
+        col.setRGB(t[0] * j, t[1] * j, t[2] * j); im.setColorAt(k, col);
+      });
+      im.castShadow = true; im.receiveShadow = true;
+      im.computeBoundingSphere();
+      scene.add(im);
+    }
+  }
+
+  // ---- buildings: Norman granite and limestone farms, slate roofs; Saint-Lô in ruins --------
+  function canvasTex(w, h, draw, rep = true) {
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    draw(c.getContext('2d'), w, h);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+    if (rep) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 8; return t;
+  }
+  function stoneTex() {
+    return canvasTex(256, 256, (g, w, h) => {
+      g.fillStyle = '#8d8676'; g.fillRect(0, 0, w, h);
+      let y = 0;
+      while (y < h) {
+        const rh = 10 + vr() * 10; let x = -vr() * 30;
+        while (x < w) {
+          const rw = 14 + vr() * 26, l = 100 + vr() * 55, tone = vr();
+          g.fillStyle = `rgb(${l * (1 + tone * 0.08) | 0},${l * 0.96 | 0},${l * (0.84 + tone * 0.06) | 0})`;
+          g.fillRect(x + 1.5, y + 1.5, rw - 3, rh - 3);
+          x += rw;
+        }
+        y += rh;
+      }
+      // windows and a door, repeating every 4 m along the wall (the texture is 4 m wide)
+      g.fillStyle = '#26231f'; g.fillRect(96, 60, 46, 62); g.fillStyle = '#d8d2c2'; g.fillRect(92, 56, 54, 5); g.fillRect(92, 120, 54, 6);
+      g.fillStyle = '#3c3a33'; g.fillRect(100, 66, 17, 23); g.fillRect(121, 66, 17, 23); g.fillRect(100, 93, 17, 24); g.fillRect(121, 93, 17, 24);
+      g.fillStyle = '#4b5a49'; g.fillRect(82, 58, 12, 64); g.fillRect(144, 58, 12, 64);
+      for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(30,30,20,${vr() * 0.12})`; g.fillRect(vr() * w, vr() * h, 2, 2); }
+    });
+  }
+  function slateTex() {
+    return canvasTex(128, 128, (g, w, h) => {
+      g.fillStyle = '#3d4247'; g.fillRect(0, 0, w, h);
+      for (let y = 0; y < h; y += 8) for (let x = (y / 8 % 2) * 6; x < w; x += 12) {
+        const l = 52 + vr() * 26; g.fillStyle = `rgb(${l | 0},${(l + 4) | 0},${(l + 9) | 0})`; g.fillRect(x, y, 11, 7);
+      }
+      for (let i = 0; i < 60; i++) { g.fillStyle = `rgba(90,110,60,${vr() * 0.25})`; g.fillRect(vr() * w, vr() * h, 4 + vr() * 8, 3); }
+    });
+  }
+  function charTex() {
+    return canvasTex(128, 128, (g, w, h) => {
+      g.fillStyle = '#4a443c'; g.fillRect(0, 0, w, h);
+      for (let i = 0; i < 1400; i++) { const l = 30 + vr() * 90; g.fillStyle = `rgb(${l | 0},${(l * 0.95) | 0},${(l * 0.88) | 0})`; g.fillRect(vr() * w, vr() * h, 2 + vr() * 5, 2 + vr() * 4); }
+    });
+  }
+  function boxUV(w, h, d) {
+    // a box whose UVs are in metres / 4 so the wall texture keeps its scale
+    const g = new THREE.BoxGeometry(w, h, d).toNonIndexed();
+    const p = g.attributes.position, n = g.attributes.normal, uv = g.attributes.uv;
+    for (let i = 0; i < p.count; i++) {
+      const ax = Math.abs(n.getX(i)) > 0.5 ? 'z' : 'x';
+      const u = (ax === 'x' ? p.getX(i) : p.getZ(i)) / 4, v = p.getY(i) / 4 + 0.5;
+      uv.setXY(i, u, v);
+    }
+    return g;
+  }
+  function gable(w, d, rh) {
+    // a pitched roof as a prism, ridge along x, with overhang
+    const ow = w / 2 + 0.4, od = d / 2 + 0.5;
+    const v = [[-ow, 0, -od], [ow, 0, -od], [ow, rh, 0], [-ow, rh, 0], [-ow, 0, od], [ow, 0, od]];
+    const tri = (a, b, c) => [v[a], v[b], v[c]];
+    const faces = [...tri(0, 3, 1), ...tri(1, 3, 2), ...tri(4, 5, 3), ...tri(5, 2, 3), ...tri(0, 4, 3), ...tri(1, 2, 5)];
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(faces.flat(), 3));
+    const uv = []; for (const f of faces) uv.push(f[0] / 3, (f[1] + Math.abs(f[2])) / 3);
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.computeVertexNormals(); return g;
+  }
+  function buildBuildings(scene) {
+    const walls = [], roofs = [], ruins = [], rubble = [];
+    const m4 = new THREE.Matrix4(), e = new THREE.Euler(), q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1);
+    const place = (g, x, y, z, rot) => { e.set(0, -rot, 0); q.setFromEuler(e); m4.compose(new THREE.Vector3(x, y, z), q, one); g.applyMatrix4(m4); return g; };
+    for (const b of M.buildings) {
+      const [x, z, rot, w, d, hgt, type] = b;
+      // sit the building on the lowest corner so it never floats on a slope
+      const ca = Math.cos(rot), sa = Math.sin(rot);
+      let y = Infinity;
+      for (const [u, v] of [[-w / 2, -d / 2], [w / 2, -d / 2], [-w / 2, d / 2], [w / 2, d / 2]]) y = Math.min(y, height(x + u * ca - v * sa, z + u * sa + v * ca));
+      if (type === 0 || type === 1) {
+        const hh = type === 1 ? hgt * 0.75 : hgt * 0.68;
+        const wg = boxUV(w, hh + 1.5, d); wg.translate(0, (hh + 1.5) / 2 - 1.5, 0);
+        walls.push(place(wg, x, y, z, rot));
+        const rg = gable(w, d, d * (type === 1 ? 0.45 : 0.62)); rg.translate(0, hh, 0);
+        roofs.push(place(rg, x, y, z, rot));
+        if (type === 0) { const ch = boxUV(0.9, 2.2, 0.9); ch.translate(w * 0.36, hh + d * 0.45, 0); walls.push(place(ch, x, y, z, rot)); }
+      } else if (type === 2) {
+        // church: nave, apse-less, west tower with a spire (Notre-Dame lost her spires in 1944)
+        const nave = boxUV(w, hgt + 1.5, d); nave.translate(0, (hgt + 1.5) / 2 - 1.5, 0); walls.push(place(nave, x, y, z, rot));
+        const r = gable(w, d, d * 0.55); r.translate(0, hgt, 0); roofs.push(place(r, x, y, z, rot));
+        const th = hgt * 2.1, tw = boxUV(d * 0.7, th, d * 0.7); tw.translate(-w / 2 - d * 0.2, th / 2 - 1.5, 0); walls.push(place(tw, x, y, z, rot));
+        const sp = new THREE.ConeGeometry(d * 0.5, hgt * 1.3, 4); sp.rotateY(Math.PI / 4); sp.translate(-w / 2 - d * 0.2, th - 1.5 + hgt * 0.65, 0);
+        if (vr() < 0.6) roofs.push(place(sp.toNonIndexed(), x, y, z, rot));
+      } else if (type === 3) {
+        // ruin: wall stumps with broken tops, no roof, charred
+        const segs = Math.max(2, Math.round(w / 3));
+        for (const side of [-1, 1]) for (let i = 0; i < segs; i++) {
+          const sh = hgt * 0.7 * (0.2 + vr() * 0.9); if (sh < 0.6) continue;
+          const g = boxUV(w / segs + 0.05, sh + 1.5, 0.6); g.translate(-w / 2 + (i + 0.5) * w / segs, sh / 2 - 0.75, side * d / 2);
+          ruins.push(place(g, x, y, z, rot));
+        }
+        for (const side of [-1, 1]) {
+          const sh = hgt * 0.7 * (0.3 + vr() * 0.9);
+          const g = boxUV(0.6, sh + 1.5, d); g.translate(side * w / 2, sh / 2 - 0.75, 0); ruins.push(place(g, x, y, z, rot));
+          // a gable end often survived: the tall jagged triangle above the town's rubble
+          if (vr() < 0.35) { const gg = gable(0.6, d, d * 0.5); gg.rotateY(Math.PI / 2); gg.translate(side * w / 2, sh + 0.7, 0); ruins.push(place(gg, x, y, z, rot)); }
+        }
+        const rb = lumpy(new THREE.SphereGeometry(1, 9, 6, 0, Math.PI * 2, 0, Math.PI / 2), 0.25, x);
+        rb.scale(w * 0.45, 1.6 + vr() * 1.4, d * 0.45); rubble.push(place(rb, x, y, z, rot));
+      } else {
+        const rb = lumpy(new THREE.SphereGeometry(1, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), 0.3, z);
+        rb.scale(w * 0.55, 2.2 + vr() * 1.8, d * 0.6); rubble.push(place(rb, x, y, z, rot));
+      }
+    }
+    const stone = stoneTex(), slate = slateTex(), ch = charTex();
+    const add = (list, mat) => {
+      if (!list.length) return;
+      const m = new THREE.Mesh(merge(list), mat); m.castShadow = true; m.receiveShadow = true; scene.add(m);
+    };
+    add(walls, new THREE.MeshStandardMaterial({ map: stone, roughness: 0.92 }));
+    add(roofs, new THREE.MeshStandardMaterial({ map: slate, roughness: 0.7, metalness: 0.05 }));
+    add(ruins, new THREE.MeshStandardMaterial({ map: stone, color: 0x8a8070, roughness: 0.95 }));
+    add(rubble, new THREE.MeshStandardMaterial({ map: ch, roughness: 1 }));
+    // stone bridges over the Vire
+    for (const [x, z, a, lvl] of M.bridges) {
+      const g = [];
+      const deck = boxUV(M.riverW + 26, 1.4, 8); deck.translate(0, lvl + 4.2, 0); g.push(deck);
+      for (const s of [-1, 1]) { const p = boxUV(M.riverW + 26, 1.1, 0.5); p.translate(0, lvl + 5.4, s * 3.8); g.push(p); }
+      for (const s of [-1, 1]) { const pier = boxUV(3, 6, 8.4); pier.translate(s * 7, lvl + 1, 0); g.push(pier); }
+      const m = new THREE.Mesh(merge(g.map(q => place(q, x, 0, z, -a))), new THREE.MeshStandardMaterial({ map: stone, roughness: 0.9 }));
+      m.castShadow = m.receiveShadow = true; scene.add(m);
+    }
+  }
+
+  // ---- telegraph poles along the main roads ---------------------------------------------------
+  function buildPoles(scene) {
+    const pts = [];
+    for (const r of M.roads) if (r.kind === 'main' || r.kind === 'exit') {
+      let acc = 0;
+      for (let i = 1; i < r.pts.length; i++) {
+        const [x0, z0] = r.pts[i - 1], [x1, z1] = r.pts[i];
+        acc += Math.hypot(x1 - x0, z1 - z0);
+        if (acc > 55) {
+          acc = 0; const a = Math.atan2(z1 - z0, x1 - x0);
+          pts.push([x1 - Math.sin(a) * 9, z1 + Math.cos(a) * 9, a]);
+        }
+      }
+    }
+    const g = merge([paint(new THREE.CylinderGeometry(0.12, 0.16, 8, 5).translate(0, 4, 0), 0.25, 0.2, 0.15),
+      paint(new THREE.BoxGeometry(1.6, 0.12, 0.12).translate(0, 7.5, 0), 0.25, 0.2, 0.15)]);
+    const im = new THREE.InstancedMesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), pts.length);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+    pts.forEach(([x, z, a], i) => {
+      e.set((vr() - 0.5) * 0.12, -a, (vr() - 0.5) * 0.12); q.setFromEuler(e);
+      m4.compose(new THREE.Vector3(x, height(x, z), z), q, new THREE.Vector3(1, 1, 1)); im.setMatrixAt(i, m4);
+    });
+    im.castShadow = true; scene.add(im);
+  }
+
+  // ---- sky, light, environment ---------------------------------------------------------------
+  function buildSky(scene, renderer) {
+    const skyCol = new THREE.Color(0xa9b7c0), fogCol = new THREE.Color(0xb3b5ac);
+    scene.background = fogCol.clone();
+    scene.fog = new THREE.Fog(fogCol, 2600, 9500);
+    const sun = new THREE.DirectionalLight(0xffe2b8, 3.1);
+    sun.position.set(-1400, 1500, -900);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(4096, 4096);
+    sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.6;
+    const sc = sun.shadow.camera; sc.near = 10; sc.far = 6000;
+    scene.add(sun); scene.add(sun.target);
+    const hemi = new THREE.HemisphereLight(skyCol, 0x4a4a2c, 0.85); scene.add(hemi);
+    // environment for reflections and soft ambient: a gradient dome
+    const pm = new THREE.PMREMGenerator(renderer);
+    const es = new THREE.Scene();
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(100, 32, 16), new THREE.ShaderMaterial({
+      side: THREE.BackSide, uniforms: {},
+      vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+      fragmentShader: `varying vec3 vP; void main(){ float h = normalize(vP).y;
+        vec3 top = vec3(0.42,0.55,0.70), hor = vec3(0.86,0.84,0.78), gr = vec3(0.24,0.25,0.18);
+        vec3 c = h > 0.0 ? mix(hor, top, pow(h, 0.6)) : mix(hor, gr, pow(-h, 0.4));
+        vec3 s = normalize(vec3(-0.6,0.55,-0.4)); c += vec3(1.0,0.85,0.6) * pow(max(dot(normalize(vP), s), 0.0), 64.0) * 4.0;
+        gl_FragColor = vec4(c, 1.0); }`,
+    }));
+    es.add(dome);
+    scene.environment = pm.fromScene(es, 0.04).texture;
+    scene.environmentIntensity = 0.55;
+    return { sun, hemi };
+  }
+
+  // ---- detail near the camera: bushy hedge tops and grass, rebuilt as the view moves ---------
+  const roadGrid = new Uint8Array(GW * GH);
+  for (const r of M.roads) for (let i = 1; i < r.pts.length; i++) {
+    const [x0, z0] = r.pts[i - 1], [x1, z1] = r.pts[i], L = Math.hypot(x1 - x0, z1 - z0);
+    for (let t = 0; t <= L; t += 2) { const x = x0 + (x1 - x0) * t / L, z = z0 + (z1 - z0) * t / L;
+      for (let d = -6; d <= 6; d += 3) for (let e = -6; e <= 6; e += 3) { const k = cellOf(x + d, z + e); if (k >= 0) roadGrid[k] = 1; } }
+  }
+  const near = { blobs: null, grass: null, bx: 1e9, bz: 1e9, gx: 1e9, gz: 1e9 };
+  function hashf(a, b) { let h = (Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
+  function initNear(scene) {
+    const bg = lumpy(new THREE.IcosahedronGeometry(1, 1), 0.28, 1.7);
+    const P = bg.attributes.position, Nn = bg.attributes.normal;
+    for (let k = 0; k < P.count; k++) { const x = P.getX(k), y = P.getY(k) + 0.3, z = P.getZ(k), l = Math.hypot(x, y, z) || 1; Nn.setXYZ(k, x / l, y / l, z / l); }
+    paint(bg, 0.06, 0.095, 0.032, 0.45, vr);
+    near.blobs = new THREE.InstancedMesh(bg, foliageMaterial(), 7000);
+    near.blobs.castShadow = true; near.blobs.receiveShadow = true; near.blobs.frustumCulled = false; near.blobs.count = 0;
+    scene.add(near.blobs);
+    // a grass tuft: a few tapered blades leaning outward, darker at the root
+    const pos = [], colr = [];
+    for (let i = 0; i < 9; i++) {
+      const a = i / 9 * 6.283 + vr(), lean = 0.15 + vr() * 0.3, h = 0.3 + vr() * 0.4, w = 0.055;
+      const ca = Math.cos(a), sa = Math.sin(a), bx = ca * 0.06, bz = sa * 0.06, tx = ca * lean, tz = sa * lean;
+      pos.push(bx - sa * w, 0, bz + ca * w, bx + sa * w, 0, bz - ca * w, tx, h, tz);
+      const tip = 0.75 + vr() * 0.4;
+      colr.push(0.06, 0.08, 0.025, 0.06, 0.08, 0.025, 0.2 * tip, 0.27 * tip, 0.08 * tip);
+    }
+    const gg = new THREE.BufferGeometry();
+    gg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    gg.setAttribute('color', new THREE.Float32BufferAttribute(colr, 3));
+    gg.computeVertexNormals();
+    const nn = gg.attributes.normal; for (let i = 0; i < nn.count; i++) nn.setXYZ(i, 0, 1, 0); // lit like the ground under it
+    near.grass = new THREE.InstancedMesh(gg, new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.95 }), 22000);
+    near.grass.frustumCulled = false; near.grass.receiveShadow = true; near.grass.count = 0;
+    scene.add(near.grass);
+  }
+  const m4n = new THREE.Matrix4(), qn = new THREE.Quaternion(), en = new THREE.Euler(), sn = new THREE.Vector3(), pn = new THREE.Vector3();
+  function updateNear(tx, tz, dist) {
+    if (!near.blobs) return;
+    near.blobs.visible = dist < 700; near.grass.visible = dist < 160;
+    if (near.blobs.visible && Math.hypot(tx - near.bx, tz - near.bz) > 60) {
+      near.bx = tx; near.bz = tz; let n = 0; const R = 300;
+      for (let i = 0; i < HG.length && n < 6998; i += 3) {
+        const x = HG[i], z = HG[i + 1]; if (Math.abs(x - tx) > R || Math.abs(z - tz) > R) continue;
+        const a = HG[i + 2], ca = Math.cos(a), sa = Math.sin(a);
+        for (const t of [-2.3, 1.9]) {
+          const r1 = hashf(i, t * 10), r2 = hashf(i + 7, t * 13), r3 = hashf(i + 3, t * 17);
+          const off = (r1 - 0.5) * 1.6, px = x + ca * t - sa * off, pz = z + sa * t + ca * off;
+          en.set(0, r2 * 6.28, 0); qn.setFromEuler(en);
+          sn.set(1.5 + r3 * 0.9, 1.2 + r1 * 0.7, 1.5 + r2 * 0.9); pn.set(px, height(px, pz) + 2.6 + r3 * 1.4, pz);
+          m4n.compose(pn, qn, sn); near.blobs.setMatrixAt(n++, m4n);
+        }
+      }
+      near.blobs.count = n; near.blobs.instanceMatrix.needsUpdate = true;
+    }
+    if (near.grass.visible && Math.hypot(tx - near.gx, tz - near.gz) > 25) {
+      near.gx = tx; near.gz = tz; let n = 0; const R = 95, S = 1.3;
+      const c0x = Math.floor((tx - R) / S), c1x = Math.floor((tx + R) / S), c0z = Math.floor((tz - R) / S), c1z = Math.floor((tz + R) / S);
+      for (let cz = c0z; cz <= c1z && n < 21999; cz++) for (let cx = c0x; cx <= c1x && n < 21999; cx++) {
+        const r1 = hashf(cx, cz), r2 = hashf(cz + 99, cx - 7);
+        if (r1 > 0.88) continue;
+        const x = (cx + r2) * S, z = (cz + hashf(cx * 3, cz * 5)) * S;
+        if ((x - tx) ** 2 + (z - tz) ** 2 > R * R) continue;
+        const k = cellOf(x, z); if (k < 0 || roadGrid[k] || occ[k] === 2) continue;
+        en.set(0, r1 * 40, 0); qn.setFromEuler(en); const sc = 0.7 + r2 * 0.8; sn.set(sc, sc * (0.8 + r1), sc);
+        pn.set(x, height(x, z) - 0.03, z); m4n.compose(pn, qn, sn); near.grass.setMatrixAt(n++, m4n);
+      }
+      near.grass.count = n; near.grass.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  let riverMat = null;
+  function build(scene, renderer) {
+    initNear(scene);
+    buildTerrain(scene);
+    riverMat = buildRiver(scene);
+    buildHedges(scene);
+    buildTrees(scene);
+    buildBuildings(scene);
+    buildPoles(scene);
+    return buildSky(scene, renderer);
+  }
+  function update(t) {
+    if (riverMat) riverMat.userData.time.value = t;
+    if (scarDirty) { scarTex.needsUpdate = true; scarDirty = false; }
+  }
+  return { M, SX, SY, height, inside, los, coverAt, scar, build, update, updateNear, merge, paint, lumpy, canvasTex, boxUV };
+})();

@@ -1,0 +1,13 @@
+Echtzeit	the simulation runs on a fixed step, the AI decides every 3.5 s, no turns	evidence/play.png
+Vogelperpsektive	angled RTS camera, 55 deg high when far, tilting down to eye level when zoomed in	evidence/dev-a.png
+Karte relativ deatliert	5x5 km map: 75k hedge pieces, 29k trees, 347 houses and ruins, the Vire, roads, fields with mowing rows	evidence/dev-a.png
+zweiten Weltkrieg setting	Normandy July 1944, M4 Sherman, Panzer IV H, M1919 and MG 42 teams, ruined Saint-Lo	evidence/figures.png
+feste Punkte	8 nodes (villages, hill, crossroads, bridge, HQs) with capture rings	evidence/dev-a.png
+feste Verbindungswege	units march only along the road edges between nodes	evidence/dev-battle.png
+Galcon	send 25-100 % of a garrison from node to node	evidence/dev-a.png
+Company of Heros	cover, suppression, armour facing, artillery and smoke	evidence/dev-battle.png
+brutal gut ausehen / aaa titel	PBR ground with Poly Haven detail, shadows, GTAO, bloom, film grade, smoke, tracers, flash light, near-camera bushes and grass	evidence/dev-low.png
+Blender	miss: Blender is not installed here; every model is built in code with three.js	-
+natuerlich und echte Landkarte	real elevation (EU-DEM tiles) of the Saint-Lo area; roads, fields and villages generated over it because OpenStreetMap could not be reached	evidence/dev-a.png
+Saint-Lo	the map is the area north of Saint-Lo with the town as the German HQ	evidence/dev-a.png
+Kamera schraeg 50-60, drehbar, zoombar	Q/E rotate, wheel zoom 14 m to 3.4 km, pitch 58 deg far	evidence/dev-a.png

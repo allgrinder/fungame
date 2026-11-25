@@ -1,0 +1,83 @@
+time	2026-11-25 12:37:36
+keep	lines	0	pinned	0
+checklist	L1	unlisted	-	Look: Realistisches 3D (WebGL). Echte Höhen (Copernicus DEM 30 m), Sommergrün/Ocker-Felder, dunkle Heckenwälle, graue Natursteinhäuser mit Schieferdach, tiefstehende Sonne mit weichen Schatten, Dunst, leicht entsättigtes Grading mit warmen Lichtern. Signature: Rauch, Leuchtspur und bleibende Krater. Jede Einheit eigenes 3D-Modell (Sherman, Panzer IV, MG-Trupp, Schützen). Every figure drawn, no emoji, no plain circles.	
+checklist	L2	unlisted	-	References: Company of Heroes (Deckung, Suppression, Schlachtfeld-Look), Galcon (Anteile senden), Saving Private Ryan / Band of Brothers (Grading).	
+checklist	L3	unlisted	-	View: 3D · Camera: schräg 50–60°, schwenken, drehen, zoomen.	
+checklist	F1	unlisted	-	Echtes Höhenmodell nördlich von Saint-Lô (Vire-Tal, Höhenzüge)	
+checklist	F2	unlisted	-	Straßen/Hecken/Dörfer aus OSM (Fallback: handgezeichnet, gekennzeichnet)	
+checklist	F3	unlisted	-	6–8 Knoten auf dem Straßennetz, Einnahme, Nachschub, Einkesselung	
+checklist	F4	unlisted	-	3 Einheitentypen je Seite (Schützen, MG, Panzer) mit eigenen Modellen	
+checklist	F5	unlisted	-	Gefechte: Deckung, Suppression, Winkelpanzerung, sichtbare Verluste	
+checklist	F6	unlisted	-	KI-Gegner, der Knoten bewertet und angreift/verteidigt	
+checklist	F7	unlisted	-	Artillerie & Nebel auf Abklingzeit	
+checklist	F8	unlisted	-	Grafik: Schatten, Dunst, Rauch/Feuer, Leuchtspur, Krater	
+checklist	S1	unlisted	-	Nachschub über feste Verbindungswege · in the slice	
+checklist	S2	unlisted	-	Feste Punkte einnehmen und verteidigen · in the slice	
+checklist	S3	unlisted	-	Realistische Kämpfe · in the slice	
+checklist	S4	unlisted	-	Computergegner · in the slice	
+checklist	M1	unlisted	-	Kamerafahrt über die Hecken auf das US-Startdorf, kurzer Hinweis.	
+checklist	M2	unlisted	-	Spieler klickt sein Dorf, dann die nahe Kreuzung: ein Trupp fährt los und nimmt sie ein (Fahne wechselt).	
+checklist	M3	unlisted	-	Die zweite Sendung trifft an einer Hecke auf ein deutsches MG und wird niedergehalten — erst ein Sherman bricht die Stellung.	
+checklist	M4	unlisted	-	*(inferred (strong))*	
+checklist	C1	unlisted	-	Ab ca.	
+checklist	C2	unlisted	-	Minute 2 greifen die Deutschen die Kreuzung an; ab Minute 4 kommt ein Panzer IV (frontal stark, Flanke verwundbar).	
+checklist	C3	unlisted	-	Verliert man die Vire-Brücke, ist der Nachschub abgeschnitten.	
+checklist	C4	unlisted	-	*(guessed)*	
+webgl	ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)
+browser	HeadlessChrome/158.0.0.0
+console	play	1294	[.WebGL-0x20ac03746800]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels
+scene	play	0	title
+scene	play	1	play
+digits	log	600 18px Oswald, Bahnschrift, "Arial Narrow", "Roboto Condensed", sans-serif	tabular	0
+digits	log	15px "Courier Prime", "Courier New", monospace	tabular	0
+digits	log	11px "Courier Prime", "Courier New", monospace	tabular	0
+digits	log	bold 11px Oswald, Bahnschrift, "Arial Narrow", "Roboto Condensed", sans-serif	tabular	0
+digits	log	600 12px Oswald, Bahnschrift, "Arial Narrow", "Roboto Condensed", sans-serif	tabular	0
+digits	log	bold 20px Oswald, Bahnschrift, "Arial Narrow", "Roboto Condensed", sans-serif	tabular	0
+digits	log	bold 13px Oswald, Bahnschrift, "Arial Narrow", "Roboto Condensed", sans-serif	tabular	0
+digits	log	600 16px Oswald, Bahnschrift, "Arial Narrow", "Roboto Condensed", sans-serif	tabular	0
+measure	step-time	play	0.064	3.200	348
+lane	play	stop	5.8	8511
+console	play	0	[.WebGL-0x20ac03746800]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels
+console	play	0	[.WebGL-0x20ac03746800]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels (this message will no longer repeat)
+uncaught	play	0
+text	play	canvas	-185,-175,-87,-166	18.0	-	outside	LA MADELEINE
+text	play	canvas	-148,-155,-142,-147	16.5	-	outside	1
+text	play	canvas	-114,-155,-108,-147	16.5	-	outside	1
+text	play	canvas	1119,-140,1209,-127	18.0	-	outside	VIRE-BRÜCKE
+text	play	canvas	1169,-117,1175,-109	16.5	-	outside	1
+text	play	canvas	736,-190,797,-177	18.0	-	outside	SAINT-LÔ
+text	play	canvas	771,-167,777,-159	16.5	-	outside	2
+text	play	canvas	1060,480,1128,489	16.5	7.67	inside	LAGEKARTE
+text	play	canvas	22,19,98,29	18.0	7.67	inside	11. JULI 1944
+text	play	canvas	22,38,163,53	28.5	17.19	inside	GEFECHT 0:05
+text	play	canvas	166,19,193,29	18.0	17.19	inside	2 : 4
+text	play	canvas	378,84,901,100	24.0	17.29	inside	Saint-Georges-Montcocq gewählt · Ziel anklicken · 50 % marsc
+text	play	html	222,25,260,36	22.5	6.90	inside	NACH-
+text	play	html	280,23,317,48	22.5	15.46	inside	132
+text	play	html	332,23,441,38	18.0	15.46	inside	Schützengruppe
+text	play	html	357,38,415,49	15.0	10.22	inside	60 · Taste 5
+text	play	html	467,23,532,38	18.0	15.46	inside	MG-Trupp
+text	play	html	471,38,529,49	15.0	10.22	inside	80 · Taste 6
+text	play	html	558,23,641,38	18.0	4.00	inside	M4 Sherman
+text	play	html	567,38,631,49	15.0	10.22	inside	220 · Taste 7
+text	play	html	674,31,716,42	15.0	6.90	inside	ANTEIL
+text	play	html	737,23,764,38	18.0	15.46	inside	25%
+text	play	html	748,38,754,49	15.0	10.22	inside	1
+text	play	html	790,23,818,38	18.0	15.46	inside	50%
+text	play	html	801,38,807,49	15.0	10.22	inside	2
+text	play	html	844,23,871,38	18.0	15.46	inside	75%
+text	play	html	855,38,861,49	15.0	10.22	inside	3
+text	play	html	897,23,933,38	18.0	15.46	inside	100%
+text	play	html	912,38,918,49	15.0	10.22	inside	4
+text	play	html	977,23,1034,38	18.0	4.00	inside	Artillerie
+text	play	html	977,38,1034,49	15.0	10.22	inside	105 mm · F
+text	play	html	1060,23,1098,38	18.0	15.46	inside	Nebel
+text	play	html	1075,38,1083,49	15.0	10.22	inside	N
+text	play	html	1124,23,1182,38	18.0	15.46	inside	Rückzug
+text	play	html	1149,38,1157,49	15.0	10.22	inside	R
+text	play	html	362,647,419,665	22.5	15.46	inside	Jetzt
+text	play	html	419,647,496,665	22.5	14.16	inside	Höhe 122
+screen	play	drawn
+shot	play	prototypes/saint-lo-1944/evidence/play.png
+responds	changed	124
