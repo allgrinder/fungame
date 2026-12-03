@@ -27,13 +27,16 @@ const AI = (() => {
   function step(S) {
     if (S.t < next || S.over) return;
     next = S.t + tune.ai_think;
-    // buy: answer tanks with tanks once they are available, otherwise infantry with MGs
-    const foeTanks = S.squads.filter(q => q.side === FOE && q.type === 'tank').length;
-    const ownTanks = S.squads.filter(q => q.side === SIDE && q.type === 'tank').length;
-    const mgs = S.squads.filter(q => q.side === SIDE && q.type === 'mg').length;
-    const rifles = S.squads.filter(q => q.side === SIDE && q.type === 'rifle').length;
+    // buy: answer armour with anti-tank guns and assault guns, keep mortars behind the infantry
+    const count = (side, f) => S.squads.filter(q => q.side === side && f(q)).length;
+    const foeArmour = count(FOE, q => Sim.veh(q));
+    const ownAT = count(SIDE, q => q.type === 'at') + count(SIDE, q => Sim.veh(q)) * 1.5;
+    const mgs = count(SIDE, q => q.type === 'mg'), rifles = count(SIDE, q => q.type === 'rifle'), mortars = count(SIDE, q => q.type === 'mortar');
     let want = mgs * 2 < rifles ? 'mg' : 'rifle';
-    if (S.t >= tune.ai_tank_time && ownTanks < Math.max(1, foeTanks)) want = 'tank';
+    if (mortars * 4 < rifles && rifles >= 3) want = 'mortar';
+    if (foeArmour > ownAT) want = S.t >= tune.ai_tank_time && S.supply[SIDE] >= tune.cost_td && foeArmour > 1 ? (count(SIDE, q => q.type === 'td') <= count(SIDE, q => q.type === 'tank') ? 'td' : 'tank') : 'at';
+    else if (S.t >= tune.ai_tank_time && count(SIDE, q => Sim.veh(q)) < 1) want = 'tank';
+    if (want === 'at' && count(SIDE, q => q.type === 'at') >= 3) want = mortars < 2 ? 'mortar' : 'rifle';   // no more than three Paks
     if (S.supply[SIDE] >= tune['cost_' + want]) Sim.buy(SIDE, want);
 
     const mine = S.nodes.filter(n => n.owner === SIDE);
@@ -79,7 +82,7 @@ const AI = (() => {
     if (S.cooldown[SIDE].arty <= 0) {
       let tgt = null, tv = 2.4;
       for (const sq of S.squads) {
-        if (sq.side !== FOE || sq.type === 'tank') continue;
+        if (sq.side !== FOE || Sim.veh(sq)) continue;
         let v = 0; for (const o of S.squads) if (o.side === FOE && Math.hypot(o.x - sq.x, o.z - sq.z) < 70) v += Sim.strength(o);
         const seen = S.squads.some(o => o.side === SIDE && Math.hypot(o.x - sq.x, o.z - sq.z) < 700);
         if (seen && v > tv) { tv = v; tgt = sq; }

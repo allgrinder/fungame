@@ -23,6 +23,13 @@
   #bar button:disabled { opacity: 0.45; cursor: default; }
   #bar button small { display: block; font-size: 10px; color: #c9c2a6; font-weight: 400; }
   #bar button .cd { position: absolute; left: 0; bottom: 0; height: 3px; background: #d6bf6a; }
+  #buy { position: absolute; z-index: 2; left: 12px; top: 178px; display: none; flex-direction: column; gap: 3px; width: 190px; }
+  #buy button { font: 600 13px "Oswald","Bahnschrift","Arial Narrow",sans-serif; color: #f2ecd8; background: linear-gradient(#4a4b35,#34352a); border: 1px solid #6b6a4f;
+    padding: 4px 8px; cursor: pointer; text-align: left; display: flex; justify-content: space-between; align-items: center; }
+  #buy button:hover { background: linear-gradient(#5d5f43,#414232); }
+  #buy button:disabled { opacity: 0.45; cursor: default; }
+  #buy button small { color: #c9c2a6; font-weight: 400; font-size: 11px; }
+  #buy .role { display: block; font-size: 10px; color: #a59f8a; font-weight: 400; }
   #hint { position: absolute; z-index: 2; left: 50%; bottom: 26px; transform: translateX(-50%); display: none; max-width: 640px; text-align: center;
     background: rgba(22,21,17,0.86); border: 1px solid rgba(214,191,106,0.6); padding: 10px 18px; font: 400 16px "Courier Prime","Courier New",monospace; color: #f2ecd8; }
   #hint b { color: #ffe08a; font-weight: 700; }
@@ -32,10 +39,7 @@
 <canvas id="gl"></canvas>
 <canvas id="game"></canvas>
 <div id="bar">
-  <div class="grp"><span class="lab">NACH-<br>SCHUB</span><span class="val" id="sup">0</span>
-    <button id="b_rifle" title="Taste 5">Schützengruppe<small>60 · Taste 5</small></button>
-    <button id="b_mg" title="Taste 6">MG-Trupp<small>80 · Taste 6</small></button>
-    <button id="b_tank" title="Taste 7">M4 Sherman<small>220 · Taste 7</small></button></div>
+  <div class="grp"><span class="lab">NACH-<br>SCHUB</span><span class="val" id="sup">0</span></div>
   <div class="grp"><span class="lab">AN-<br>TEIL</span>
     <button id="s1">25%<small>1</small></button><button id="s2">50%<small>2</small></button><button id="s3">75%<small>3</small></button><button id="s4">100%<small>4</small></button></div>
   <div class="grp">
@@ -44,11 +48,13 @@
     <button id="b_air">Jabos<small>P-47 · J</small><span class="cd" id="cd_air"></span></button>
     <button id="b_ret">Rückzug<small>R</small></button><button id="b_speed">1×<small>Tempo · T</small></button></div>
 </div>
+<div id="buy"></div>
 <div id="hint"></div>
 <script src="vendor/three.js"></script>
 <script src="config.js"></script>
 <script src="assets/map-data.js"></script>
 <script src="assets/textures.js"></script>
+<script src="assets/buildtex.js"></script>
 <script>
 'use strict';
 // ---- Built to be checked ----------------------------------------------------------------
@@ -59,7 +65,7 @@ let W = 1280, H = 720;          // the HUD's size in CSS pixels: the whole windo
 const PIXEL = false;
 const FONT = '"Oswald","Bahnschrift","Arial Narrow",sans-serif';
 const TITLE = 'Saint-Lô 1944';
-const CONTROLS = ['Klick eigenes Dorf, dann Ziel: Truppen marschieren über die Straßen', '1–4: Anteil 25–100 %   5/6/7: Nachschub anfordern',
+const CONTROLS = ['Klick eigenes Dorf, dann Ziel: Truppen marschieren über die Straßen', '1–4: Anteil 25–100 %   5–0: Verstärkung anfordern (Liste links)',
   'F: Artillerie   N: Nebel   J: Jabos (P-47)   R: Rückzug   Tab: nächster Stützpunkt', 'WASD/Pfeile: Karte   Q/E: drehen   Mausrad: Zoom   C: zum Alarm', 'T: Tempo 1–2×   P/Leertaste: Pause   M: Ton   G: Grafik'];
 const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 }; // a check may inject one
 const CHEAP = params.get('render') === 'cheap'; // a headless shot or check: 3D draws cheap; players never see it
@@ -107,12 +113,12 @@ function clear(c) { ctx.clearRect(0, 0, W, H); }
 function text(s, x, y, size, c, align = 'center') { HUD.text(ctx, s, x, y, size, c, align); }
 
 // ---- the world ----------------------------------------------------------------------------
-const { sun } = World.build(scene, renderer);
+const { sun, hemi } = World.build(scene, renderer);
 // sky dome with drifting summer cloud, seen when the camera comes down to the hedges
 const skyMat = new THREE.ShaderMaterial({
-  side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { uTime: { value: 0 } },
+  side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { uTime: { value: 0 }, uRain: { value: 0 } },
   vertexShader: 'varying vec3 vP; void main(){ vP = position; vec4 p = projectionMatrix*modelViewMatrix*vec4(position,1.0); gl_Position = p.xyww; }',
-  fragmentShader: `varying vec3 vP; uniform float uTime;
+  fragmentShader: `varying vec3 vP; uniform float uTime, uRain;
     float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
     float n(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y); }
     float fbm(vec2 p){ float s=0.0, a=0.5; for(int i=0;i<5;i++){ s+=a*n(p); p*=2.03; a*=0.5; } return s; }
@@ -127,6 +133,8 @@ const skyMat = new THREE.ShaderMaterial({
       vec3 s = normalize(vec3(-0.6,0.55,-0.4)); float sd = max(dot(d, s), 0.0);
       c += vec3(1.0,0.86,0.62) * (pow(sd, 400.0) * 6.0 + pow(sd, 12.0) * 0.25);
       c = mix(c, vec3(0.70,0.71,0.68), smoothstep(0.08, -0.02, y));
+      // a shower: low, heavy overcast
+      c = mix(c, mix(vec3(0.42,0.44,0.45), vec3(0.58,0.6,0.6), fbm(uv*0.8)), uRain * 0.9);
       gl_FragColor = vec4(c, 1.0); }`,
 });
 const sky = new THREE.Mesh(new THREE.SphereGeometry(30000, 32, 16), skyMat); sky.renderOrder = -1; scene.add(sky);
@@ -200,17 +208,17 @@ setQuality(quality);
 
 // ---- camera: an RTS view that tilts down to eye level as you zoom in -----------------------
 const cam = { tx: 300, tz: -1700, dist: 1100, yaw: -Math.PI / 2, ty: 0 };
-const CAM_MIN = 45, CAM_MAX = 3000;
+const CAM_MIN = 120, CAM_MAX = 3000;   // the closest view: about 60 m above the ground
 if (params.get('cam')) { const [x, z, d, y] = params.get('cam').split(',').map(Number); Object.assign(cam, { tx: x, tz: z, dist: d, yaw: y }); } // a view to look at
 let camTarget = null; // smooth fly-to
 function pitchFor(d) { // radians above the horizon
   const t = Math.min(1, Math.max(0, (Math.log(d) - Math.log(CAM_MIN)) / (Math.log(1500) - Math.log(CAM_MIN))));
-  return 0.36 + t * (0.98 - 0.36);
+  return 0.52 + t * (0.98 - 0.52);
 }
 function placeCamera() {
   cam.tx = Math.max(-World.SX / 2 + 150, Math.min(World.SX / 2 - 150, cam.tx));
   cam.tz = Math.max(-World.SY / 2 + 150, Math.min(World.SY / 2 - 150, cam.tz));
-  cam.dist = Math.max(CAM_MIN, Math.min(CAM_MAX, cam.dist));
+  cam.dist = Math.max(scene_ === 'figures' ? 30 : CAM_MIN, Math.min(CAM_MAX, cam.dist));
   const gy = World.height(cam.tx, cam.tz);
   cam.ty += (gy - cam.ty) * (Math.abs(gy - cam.ty) > 10 ? 1 : 0.2);
   const p = pitchFor(cam.dist), hd = Math.cos(p) * cam.dist;
@@ -294,7 +302,7 @@ const $ = id => document.getElementById(id);
 const bar = $('bar'), hintEl = $('hint');
 function act(name) {
   const S = Sim.S;
-  if (name === 'rifle' || name === 'mg' || name === 'tank') { if (Sim.buy('us', name)) { tone(720); Sim.say('us', `${Sim.TYPES[name].us.name} trifft am Gefechtsstand ein`); } else tone(200); }
+  if (Sim.ROSTER.us.includes(name)) { if (Sim.buy('us', name)) { tone(720); Sim.say('us', `${Sim.TYPES[name].us.name} trifft am Gefechtsstand ein`); } else tone(200); }
   if (name === 'arty') { ui.mode = ui.mode === 'arty' ? null : (S.cooldown.us.arty > 0 ? null : 'arty'); tone(500); }
   if (name === 'smoke') { ui.mode = ui.mode === 'smoke' ? null : (S.cooldown.us.smoke > 0 ? null : 'smoke'); tone(500); }
   if (name === 'air') { ui.mode = ui.mode === 'air' ? null : (S.cooldown.us.air > 0 ? null : 'air'); tone(500); }
@@ -302,13 +310,21 @@ function act(name) {
   if (name === 'ret' && ui.sel) { const k = Sim.orderRetreat('us', ui.sel); if (k) Sim.say('us', `Rückzug aus ${Sim.nodeById(ui.sel).name}`); }
   if (name.startsWith('s')) { ui.share = [0.25, 0.5, 0.75, 1][+name[1] - 1]; tone(600); }
 }
-for (const [id, a] of [['b_rifle', 'rifle'], ['b_mg', 'mg'], ['b_tank', 'tank'], ['b_arty', 'arty'], ['b_smoke', 'smoke'], ['b_air', 'air'], ['b_speed', 'speed'], ['b_ret', 'ret'], ['s1', 's1'], ['s2', 's2'], ['s3', 's3'], ['s4', 's4']])
+// the reinforcement list: every American type with what it is for
+const ROLE = { rifle: 'Infanterie, Bazooka gegen Panzer', mg: 'hält Infanterie nieder', mortar: 'Steilfeuer ohne Sichtlinie', tank: 'Allrounder', rhino: 'bricht Hecken auf', td: 'Panzerjäger, offen oben' };
+const BUYKEY = ['Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0'];
+Sim.ROSTER.us.forEach((t, i) => {
+  const b = document.createElement('button'); b.id = 'b_' + t;
+  b.innerHTML = `<span>${Sim.TYPES[t].us.name}<span class="role">${ROLE[t]}</span></span><small></small>`;
+  b.addEventListener('click', e => { e.stopPropagation(); startAudio(); act(t); });
+  $('buy').appendChild(b);
+});
+for (const [id, a] of [['b_arty', 'arty'], ['b_smoke', 'smoke'], ['b_air', 'air'], ['b_speed', 'speed'], ['b_ret', 'ret'], ['s1', 's1'], ['s2', 's2'], ['s3', 's3'], ['s4', 's4']])
   $(id).addEventListener('click', e => { e.stopPropagation(); startAudio(); act(a); });
 function updateBar() {
   const S = Sim.S;
   $('sup').textContent = Math.floor(S.supply.us);
-  $('b_rifle').disabled = S.supply.us < tune.cost_rifle; $('b_mg').disabled = S.supply.us < tune.cost_mg; $('b_tank').disabled = S.supply.us < tune.cost_tank;
-  $('b_rifle').querySelector('small').textContent = `${tune.cost_rifle} · Taste 5`; $('b_mg').querySelector('small').textContent = `${tune.cost_mg} · Taste 6`; $('b_tank').querySelector('small').textContent = `${tune.cost_tank} · Taste 7`;
+  Sim.ROSTER.us.forEach((t, i) => { const b = $('b_' + t); b.disabled = S.supply.us < tune['cost_' + t]; b.querySelector('small').textContent = `${tune['cost_' + t]} · ${BUYKEY[i].slice(5)}`; });
   for (let i = 1; i <= 4; i++) $('s' + i).classList.toggle('on', ui.share === [0.25, 0.5, 0.75, 1][i - 1]);
   $('b_arty').classList.toggle('on', ui.mode === 'arty'); $('b_smoke').classList.toggle('on', ui.mode === 'smoke');
   $('cd_arty').style.width = (100 * (1 - S.cooldown.us.arty / tune.arty_cooldown)) + '%';
@@ -385,7 +401,7 @@ const scenes = {
       if (pressed('KeyP') || pressed('Escape') || pressed('Space')) { if (ui.mode && pressed('Escape')) { ui.mode = null; return; } scene_ = 'pause'; return; }
       // orders by key
       if (pressed('Digit1')) act('s1'); if (pressed('Digit2')) act('s2'); if (pressed('Digit3')) act('s3'); if (pressed('Digit4')) act('s4');
-      if (pressed('Digit5')) act('rifle'); if (pressed('Digit6')) act('mg'); if (pressed('Digit7')) act('tank');
+      Sim.ROSTER.us.forEach((t, i) => { if (pressed(BUYKEY[i])) act(t); });
       if (pressed('KeyF')) act('arty'); if (pressed('KeyN')) act('smoke'); if (pressed('KeyR')) act('ret');
       if (pressed('KeyJ')) act('air'); if (pressed('KeyT')) act('speed');
       if (pressed('KeyC') && state.alerts.length) { const a = state.alerts[state.alerts.length - 1]; camTarget = { tx: a.x, tz: a.z + 120, dist: Math.min(cam.dist, 700) }; }
@@ -495,7 +511,7 @@ function buildFigures() {
   let x0 = 520, z0 = -2380, bestS = 1e9;
   for (let gx = -900; gx <= 900; gx += 20) for (let gz = -2500; gz <= -1200; gz += 20) {
     let bad = 0; const h0 = World.height(gx, gz);
-    for (let dx = -46; dx <= 50; dx += 4) for (let dz = -90; dz <= 14; dz += 4) { if (World.coverAt(gx + dx, gz + dz)) bad++; }
+    for (let dx = -50; dx <= 40; dx += 4) for (let dz = -30; dz <= 80; dz += 4) { if (World.coverAt(gx + dx, gz + dz)) bad++; }
     const sc = bad * 10 + Math.abs(World.height(gx + 40, gz) - World.height(gx - 40, gz)) * 3;
     if (sc < bestS) { bestS = sc; x0 = gx; z0 = gz; }
   }
@@ -504,12 +520,16 @@ function buildFigures() {
   const add = (obj, dx, name) => { obj.position.set(x0 + dx, World.height(x0 + dx, z0), z0); figures.group.add(obj); figures.labels.push({ name, pos: new THREE.Vector3(x0 + dx, World.height(x0 + dx, z0) + (name.includes('IV') || name.includes('Sherman') ? 9 : 6), z0) }); };
   const sold = s => { const m = new THREE.Mesh(Models.soldier(s), new THREE.MeshStandardMaterial({ vertexColors: true })); m.scale.setScalar(2.2); m.rotation.y = -Math.PI / 2; m.castShadow = true; return m; };
   const mgm = s => { const g = new THREE.Group(); const a = sold(s); g.add(a); const m = new THREE.Mesh(Models.mg(s), new THREE.MeshStandardMaterial({ vertexColors: true })); m.scale.setScalar(2.2); m.rotation.y = -Math.PI / 2; m.position.z = 3; g.add(m); return g; };
-  add(sold('us'), -24, 'US-Schütze'); add(mgm('us'), -16, 'MG-Trupp .30');
-  const sh = Models.sherman(); sh.group.rotation.y = -Math.PI / 2 - 0.6; add(sh.group, -4, 'M4 Sherman');
-  add(sold('de'), 8, 'Grenadier'); add(mgm('de'), 16, 'MG-42-Trupp');
-  const pz = Models.panzer4(); pz.group.rotation.y = -Math.PI / 2 - 0.6; add(pz.group, 30, 'Panzer IV H');
+  // two rows: Americans in front, Germans behind, each unit with its own outline
+  const weapon = (geo, s2) => { const g = new THREE.Group(); g.add(sold(s2)); const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true })); m.scale.setScalar(2.2); m.rotation.y = -Math.PI / 2; m.position.z = 3; g.add(m); return g; };
+  const veh = (o, dx, dz, name) => { o.group.rotation.y = -Math.PI / 2 - 0.5; addAt(o.group, dx, dz, name); };
+  const addAt = (obj, dx, dz, name) => { const x = x0 + dx, z = z0 + dz; obj.position.set(x, World.height(x, z), z); figures.group.add(obj); figures.labels.push({ name, pos: new THREE.Vector3(x, World.height(x, z) + (obj.isGroup && obj.children.length > 2 ? 9 : 6.5), z) }); };
+  addAt(sold('us'), -40, 0, 'US-Schütze'); addAt(weapon(Models.mg('us'), 'us'), -30, 0, 'MG .30'); addAt(weapon(Models.mortar(), 'us'), -20, 0, 'Mörser 81 mm');
+  veh(Models.sherman(), -6, 0, 'M4 Sherman'); veh(Models.rhino(), 10, 0, 'Sherman Rhino'); veh(Models.m10(), 26, 0, 'M10 Wolverine');
+  addAt(sold('de'), -40, -22, 'Grenadier'); addAt(weapon(Models.mg('de'), 'de'), -30, -22, 'MG 42'); addAt(weapon(Models.mortar(), 'de'), -20, -22, 'Granatwerfer');
+  addAt(weapon(Models.pak40(), 'de'), -8, -22, 'Pak 40'); veh(Models.panzer4(), 10, -22, 'Panzer IV H'); veh(Models.stug(), 26, -22, 'StuG III G');
   scene.add(figures.group);
-  cam.tx = x0 + 3; cam.tz = z0; cam.dist = 62; cam.yaw = -Math.PI / 2 - 0.05;
+  cam.tx = x0 - 6; cam.tz = z0 - 10; cam.dist = 80; cam.yaw = Math.PI / 2 + 0.05;
 }
 
 // ---- Loop: fixed step, frame time clamped ---------------------------------------------
@@ -561,10 +581,16 @@ function drawFrame() {
   if (state) { Units.sync(state, now); Units.events(state, { x: cam.tx, z: cam.tz }); if (scene_ === 'play') Units.trucksUpdate(state, dt * tune.time_scale); Units.flagsUpdate(state, now, cam.dist); }
   const live = scene_ === 'play' || scene_ === 'title' || scene_ === 'figures';
   FX.update(live ? dt * (scene_ === 'play' ? tune.time_scale : 1) : 0, camera, H * renderer.getPixelRatio());
+  // weather: the shower the simulation runs, shown as light, fog, wet ground and rain
+  const wet = state ? state.rain : 0;
+  World.setWet(wet); skyMat.uniforms.uRain.value = wet;
+  sun.intensity = 3.1 - 2.0 * wet; hemi.intensity = 0.85 + 0.35 * wet;
+  scene.fog.near = 2600 - 1700 * wet; scene.fog.far = 9500 - 5500 * wet; scene.fog.color.setRGB(0.70 - 0.12 * wet, 0.71 - 0.1 * wet, 0.67 - 0.06 * wet);
+  FX.rain(live ? dt : 0, cam.tx, cam.ty, cam.tz, Math.min(900, cam.dist * 1.4), wet);
   World.update(now); World.updateNear(cam.tx, cam.tz, cam.dist); World.updateLOD(cam.tx, cam.tz, cam.dist); skyMat.uniforms.uTime.value = now;
   if (figures) figures.group.visible = scene_ === 'figures';
   if (composer && quality > 0) { grade.uniforms.uTime.value = now; composer.render(dt); } else renderer.render(scene, camera);
-  bar.style.display = scene_ === 'play' || scene_ === 'pause' ? 'flex' : 'none';
+  bar.style.display = scene_ === 'play' || scene_ === 'pause' ? 'flex' : 'none'; $('buy').style.display = bar.style.display;
   if (state && (scene_ === 'play' || scene_ === 'pause')) updateBar();
   hintEl.style.display = scene_ === 'play' && hintI < HINTS.length ? 'block' : 'none';
   if (hintI < HINTS.length) hintEl.innerHTML = HINTS[hintI].text;

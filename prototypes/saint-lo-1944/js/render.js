@@ -5,20 +5,21 @@
 // one-step events into effects and sound.
 'use strict';
 const Units = (() => {
-  let scene, sold = {}, mgs = {}, tanks = new Map(), wrecks = [], cap = 900, planesM = new Map();
+  let scene, up = {}, legs = {}, weap = {}, tanks = new Map(), wrecks = [], cap = 900, planesM = new Map();
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), s3 = new THREE.Vector3(), col = new THREE.Color();
+  const mb = new THREE.Matrix4(), mp = new THREE.Matrix4(), mr = new THREE.Matrix4();
   let vr0 = 5; const vr = () => { vr0 = (vr0 * 1664525 + 1013904223) >>> 0; return vr0 / 4294967296; };
+  const IM = (geo, mat, n) => { const m = new THREE.InstancedMesh(geo, mat, n); m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.count = 0; scene.add(m); return m; };
   function init(sc) {
     scene = sc;
+    const wm = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.4 });
     for (const side of ['us', 'de']) {
       const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
-      sold[side] = new THREE.InstancedMesh(Models.soldier(side), mat, cap);
-      sold[side].castShadow = true; sold[side].receiveShadow = true; sold[side].frustumCulled = false;
-      sold[side].instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      for (let i = 0; i < cap; i++) sold[side].setColorAt(i, col.setRGB(1, 1, 1));
-      scene.add(sold[side]);
-      mgs[side] = new THREE.InstancedMesh(Models.mg(side), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.4 }), 60);
-      mgs[side].castShadow = true; mgs[side].frustumCulled = false; scene.add(mgs[side]);
+      const parts = Models.soldierParts(side);
+      up[side] = IM(parts.upper, mat, cap); legs[side] = IM(parts.leg, mat, cap * 2);
+      for (let i = 0; i < cap; i++) up[side].setColorAt(i, col.setRGB(1, 1, 1));
+      for (let i = 0; i < cap * 2; i++) legs[side].setColorAt(i, col.setRGB(1, 1, 1));
+      weap[side] = { mg: IM(Models.mg(side), wm, 60), mortar: IM(Models.mortar(), wm, 30), at: IM(Models.pak40(), wm, 30) };
     }
   }
   let scale = 1;
@@ -29,61 +30,75 @@ const Units = (() => {
   }
   // world position of a squad's shooter, for tracers and muzzle flashes
   function muzzleOf(sq, out) {
-    if (sq.type === 'tank') {
-      const t = tanks.get(sq.id); const a = sq.heading + sq.turret, L = sq.side === 'us' ? 4.0 : 5.2;
-      return out.set(sq.x + Math.cos(a) * L * scale, World.height(sq.x, sq.z) + 2.4 * scale, sq.z + Math.sin(a) * L * scale);
+    if (Sim.veh(sq)) {
+      const a = sq.heading + sq.turret, L = sq.side === 'us' ? 4.0 : 5.2;
+      return out.set(sq.x + Math.cos(a) * L * scale, World.height(sq.x, sq.z) + 2.3 * scale, sq.z + Math.sin(a) * L * scale);
     }
+    if (sq.type === 'at') { const a = sq.heading; return out.set(sq.x + Math.cos(a) * 3.4 * scale, World.height(sq.x, sq.z) + 0.9 * scale, sq.z + Math.sin(a) * 3.4 * scale); }
     const live = sq.men.filter(m => m.alive); const m = live[(vr() * live.length) | 0] || sq.men[0];
     manPos(sq, m, out); out.y += (m.prone > 0.5 ? 0.4 : 1.3) * scale; return out;
   }
   function targetOf(sq, out) {
-    if (sq.type === 'tank') return out.set(sq.x, World.height(sq.x, sq.z) + 1.5 * scale, sq.z);
+    if (Sim.veh(sq)) return out.set(sq.x, World.height(sq.x, sq.z) + 1.5 * scale, sq.z);
     const live = sq.men.filter(m => m.alive); const m = live[(vr() * live.length) | 0] || sq.men[0];
     manPos(sq, m, out); out.x += (vr() - 0.5) * 3; out.z += (vr() - 0.5) * 3; out.y += 0.5; return out;
   }
 
   function sync(S, t) {
-    const n = { us: 0, de: 0 }, nm = { us: 0, de: 0 };
-    const put = (side, x, y, z, yaw, prone, bob, tint) => {
+    const n = { us: 0, de: 0 }, nl = { us: 0, de: 0 }, nw = { us: { mg: 0, mortar: 0, at: 0 }, de: { mg: 0, mortar: 0, at: 0 } };
+    // one figure: body rotated for lying, hips lowered for kneeling, legs swinging when walking
+    const put = (side, x, y, z, yaw, prone, kneel, swing, tint, recoil) => {
       if (n[side] >= cap) return;
-      e.set(0, -yaw, prone * -Math.PI / 2 * 0.97, 'YXZ'); q.setFromEuler(e);
-      v.set(x, y + bob + prone * 0.25 * scale, z); s3.set(scale, scale, scale);
-      m4.compose(v, q, s3); sold[side].setMatrixAt(n[side], m4);
-      sold[side].setColorAt(n[side], col.setRGB(tint, tint, tint)); n[side]++;
+      e.set(0, -yaw, -prone * Math.PI / 2 * 0.97, 'YXZ'); q.setFromEuler(e);
+      v.set(x, y + prone * 0.22 * scale, z); s3.set(scale, scale, scale);
+      mb.compose(v, q, s3);
+      const hip = 0.82 - kneel * 0.42;
+      mp.makeTranslation(-recoil * 0.06, hip, 0); mr.makeRotationZ(kneel * -0.12 + recoil * 0.12); m4.multiplyMatrices(mb, mp).multiply(mr);
+      up[side].setMatrixAt(n[side], m4); up[side].setColorAt(n[side], col.setRGB(tint, tint, tint)); n[side]++;
+      const a1 = kneel > 0.5 ? 1.35 : swing, a2 = kneel > 0.5 ? -1.45 : -swing;
+      for (const [dz, ang] of [[-0.1, a1], [0.1, a2]]) {
+        mp.makeTranslation(0, hip, dz); mr.makeRotationZ(ang); m4.multiplyMatrices(mb, mp).multiply(mr);
+        legs[side].setMatrixAt(nl[side], m4); legs[side].setColorAt(nl[side], col.setRGB(tint, tint, tint)); nl[side]++;
+      }
+    };
+    const weapon = (sq, kind, x, z, yaw) => {
+      const w = weap[sq.side][kind]; if (!w || nw[sq.side][kind] >= w.instanceMatrix.count) return;
+      e.set(0, -yaw, 0); q.setFromEuler(e); v.set(x, World.height(x, z), z); s3.set(scale, scale, scale);
+      m4.compose(v, q, s3); w.setMatrixAt(nw[sq.side][kind]++, m4);
     };
     for (const sq of S.squads) {
-      if (sq.type === 'tank') continue;
-      const yawBase = sq.heading;
+      if (Sim.veh(sq)) continue;
+      const fired = t - (sq.firedAt || -9) < 0.15 ? 1 : 0;
       sq.men.forEach((m, i) => {
         if (!m.alive) return;
         const x = sq.x + m.ox, z = sq.z + m.oz, y = World.height(x, z);
-        const walk = sq.moving && m.prone < 0.5 ? Math.abs(Math.sin(t * 9 + m.ph)) * 0.08 * scale : 0;
-        put(sq.side, x, y, z, yawBase + (i % 3 - 1) * 0.15, m.prone, walk, 1);
+        const walking = sq.moving && m.prone < 0.5;
+        const swing = walking ? Math.sin(t * 8 + m.ph) * 0.55 : 0;
+        const kneel = !walking && m.prone < 0.5 && sq.state !== 'moving' && (sq.target || sq.type !== 'rifle') ? 1 : 0;
+        put(sq.side, x, y + (walking ? Math.abs(Math.cos(t * 8 + m.ph)) * 0.05 * scale : 0), z, sq.heading + (i % 3 - 1) * 0.15, m.prone, kneel, swing, 1, fired && (i % 3 === 0) ? 1 : 0);
       });
-      if (sq.type === 'mg' && nm[sq.side] < 60) {
-        const live = sq.men.find(m => m.alive);
-        if (live) {
-          const x = sq.x + live.ox + Math.cos(sq.heading) * 1.2 * scale, z = sq.z + live.oz + Math.sin(sq.heading) * 1.2 * scale;
-          e.set(0, -sq.heading, 0); q.setFromEuler(e); v.set(x, World.height(x, z), z); s3.set(scale, scale, scale);
-          m4.compose(v, q, s3); mgs[sq.side].setMatrixAt(nm[sq.side]++, m4);
-        }
+      const lead = sq.men.find(m => m.alive);
+      if (lead && (sq.type === 'mg' || sq.type === 'mortar' || sq.type === 'at')) {
+        const off = sq.type === 'at' ? 2.2 : 1.2;
+        weapon(sq, sq.type, sq.x + lead.ox + Math.cos(sq.heading) * off * scale, sq.z + lead.oz + Math.sin(sq.heading) * off * scale, sq.heading);
       }
     }
     for (const c of S.corpses) {
       const fade = Math.min(1, (S.t - c.t) / 2);
-      put(c.side, c.x, World.height(c.x, c.z) - 0.15 * fade * scale, c.z, c.h, 1, 0, 0.55);
+      put(c.side, c.x, World.height(c.x, c.z) - 0.15 * fade * scale, c.z, c.h, 1, 0, 0.2, 0.55, 0);
     }
     for (const side of ['us', 'de']) {
-      sold[side].count = n[side]; sold[side].instanceMatrix.needsUpdate = true; if (sold[side].instanceColor) sold[side].instanceColor.needsUpdate = true;
-      mgs[side].count = nm[side]; mgs[side].instanceMatrix.needsUpdate = true;
+      up[side].count = n[side]; legs[side].count = nl[side];
+      for (const m of [up[side], legs[side]]) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+      for (const k of ['mg', 'mortar', 'at']) { weap[side][k].count = nw[side][k]; weap[side][k].instanceMatrix.needsUpdate = true; }
     }
     // tanks
     const seen = new Set();
     for (const sq of S.squads) {
-      if (sq.type !== 'tank') continue;
+      if (!Sim.veh(sq)) continue;
       seen.add(sq.id);
       let tk = tanks.get(sq.id);
-      if (!tk) { tk = sq.side === 'us' ? Models.sherman() : Models.panzer4(); tanks.set(sq.id, tk); scene.add(tk.group); tk.vis = { x: sq.x, z: sq.z, h: sq.heading }; }
+      if (!tk) { tk = sq.type === 'rhino' ? Models.rhino() : sq.type === 'td' ? (sq.side === 'us' ? Models.m10() : Models.stug()) : sq.side === 'us' ? Models.sherman() : Models.panzer4(); tanks.set(sq.id, tk); scene.add(tk.group); tk.vis = { x: sq.x, z: sq.z, h: sq.heading }; }
       // smooth the hull on the slope: pitch and roll from the ground under the tracks
       const k = 0.25; tk.vis.x += (sq.x - tk.vis.x) * k; tk.vis.z += (sq.z - tk.vis.z) * k;
       let dh = Math.atan2(Math.sin(sq.heading - tk.vis.h), Math.cos(sq.heading - tk.vis.h)); tk.vis.h += dh * 0.15;
@@ -129,11 +144,21 @@ const Units = (() => {
     for (const ev of S.fx) {
       const sh = ev.from ? byId(ev.from) : null, tg = ev.to ? byId(ev.to) : null;
       switch (ev.k) {
+        case 'mortar': if (sh) {
+          sh.firedAt = performance.now() / 1000; muzzleOf(sh, A); FX.muzzle(A, new THREE.Vector3(0, 1, 0), false); FX.dust(A.x, A.z, 0.35);
+          Sound.play('mortar', dist(sh.x, sh.z), 0);
+        } break;
+        case 'breach': FX.dust(ev.x, ev.z, 0.6); FX.dust(ev.x + 4, ev.z - 3, 0.5); Sound.play('clang', dist(ev.x, ev.z), 0); break;
+        case 'collapse':
+          for (let i = 0; i < 6; i++) FX.dust(ev.x + (vr() - 0.5) * 16, ev.z + (vr() - 0.5) * 16, 0.7);
+          FX.explosion(ev.x, ev.z, false); Sound.play('collapse', dist(ev.x, ev.z), 0); break;
         case 'rifle': if (sh && tg) {
+          sh.firedAt = performance.now() / 1000;
           for (let i = 0; i < Math.min(3, ev.n); i++) { muzzleOf(sh, A); FX.muzzle(A, B.set(tg.x - sh.x, 0, tg.z - sh.z).normalize(), false); }
           Sound.play('rifle', dist(sh.x, sh.z), 0, { n: ev.n });
         } break;
         case 'mg': case 'coax': if (sh && tg) {
+          sh.firedAt = performance.now() / 1000;
           for (let i = 0; i < 4; i++) { muzzleOf(sh, A); targetOf(tg, B); if (i % 2 === 0) FX.tracer(A.clone(), B.clone(), TR[sh.side], 650, 12); }
           muzzleOf(sh, A); FX.muzzle(A, B.sub(A).normalize(), false);
           Sound.play(sh.side === 'de' && ev.k === 'mg' ? 'mg_de' : 'mg_us', dist(sh.x, sh.z), 0);

@@ -227,7 +227,37 @@ def place_cluster(cx, cz, n, radius, ruin_p, town=False):
 for nd in NODES:
     x, z = nd['pos']
     if nd['id'] == 'stlo':
-        place_cluster(x, z, 260, 400, 0.75, town=True)
+        # Saint-Lô: terraced rows along every street, mostly gutted by the bombing of June 1944
+        tc = (x, z)
+        gridB = {}
+        def free(px, pz, rad):
+            gx, gz = int(px // 20), int(pz // 20)
+            for i in range(gx - 1, gx + 2):
+                for j in range(gz - 1, gz + 2):
+                    for (bx, bz, br) in gridB.get((i, j), []):
+                        if math.hypot(px - bx, pz - bz) < rad + br: return False
+            return True
+        for rd in roads:
+            pts = resample(rd['pts'], 2.0)
+            k = 0
+            while k < len(pts) - 2:
+                px, pz = pts[k]
+                if math.hypot(px - tc[0], pz - tc[1]) > 400: k += 1; continue
+                a2 = math.atan2(pts[k + 1][1] - pz, pts[k + 1][0] - px)
+                front = random.uniform(6.5, 10); depth = random.uniform(8, 12)
+                for side in (-1, 1):
+                    off = 6.5 + depth / 2
+                    bx, bz = px - math.sin(a2) * off * side, pz + math.cos(a2) * off * side
+                    if rivd(bx, bz) < RIVER_W / 2 + 10 if 'rivd' in dir() else river_d[int(round(w2g(bx, bz)[0])), int(round(w2g(bx, bz)[1]))] < RIVER_W / 2 + 10: continue
+                    d_r, _ = rt.query((bx, bz))
+                    if d_r < depth / 2 + 4: continue
+                    if not free(bx, bz, max(front, depth) * 0.45): continue
+                    v = random.random()
+                    t = 3 if v < 0.68 else (4 if v < 0.8 else 0)
+                    hgt = random.uniform(7.5, 11.5)
+                    buildings.append([round(bx, 1), round(bz, 1), round(a2 + random.uniform(-0.03, 0.03), 3), round(front, 1), round(depth, 1), round(hgt, 1), t])
+                    gridB.setdefault((int(bx // 20), int(bz // 20)), []).append((bx, bz, max(front, depth) * 0.45))
+                k += max(1, int((front + random.uniform(0, 1.5)) / 2.0))
         buildings.append([round(x + 30, 1), round(z - 20, 1), 0.2, 34, 14, 16, 2])   # Notre-Dame, damaged
     elif nd['kind'] in ('village',):
         place_cluster(x, z, 16, 150, 0.15)
@@ -429,7 +459,7 @@ tx, tz = w2t(*town_c); rr = 470 / SX * T
 for b in buildings:
     if math.hypot(b[0] - town_c[0], b[1] - town_c[1]) < 480:
         px, pz = w2t(b[0], b[1]); r = (max(b[3], b[4]) * 0.9 + 6) / SX * T
-        dr.ellipse([px - r, pz - r, px + r, pz + r], fill=(104, 98, 86)); dm.ellipse([px - r, pz - r, px + r, pz + r], fill=(0, 0, 220))
+        dr.ellipse([px - r, pz - r, px + r, pz + r], fill=(88, 82, 74)); dm.ellipse([px - r, pz - r, px + r, pz + r], fill=(0, 0, 170))
 # river banks
 for k in range(len(river) - 1):
     a = w2t(*river[k]); b = w2t(*river[k + 1])

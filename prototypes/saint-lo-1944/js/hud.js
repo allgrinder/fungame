@@ -46,7 +46,10 @@ const HUD = (() => {
     if (type === 'rifle' || type === 'mg') { c.moveTo(x - a, y - b); c.lineTo(x + a, y + b); c.moveTo(x - a, y + b); c.lineTo(x + a, y - b); }
     if (type === 'mg') { c.moveTo(x, y - b - 2); c.lineTo(x, y + b + 2); }
     c.stroke();
-    if (type === 'tank') { c.beginPath(); c.ellipse(x, y, w * 0.3, h * 0.24, 0, 0, 7); c.stroke(); }
+    if (type === 'tank' || type === 'td' || type === 'rhino') { c.beginPath(); c.ellipse(x, y, w * 0.3, h * 0.24, 0, 0, 7); c.stroke(); }
+    if (type === 'at' || type === 'td') { c.beginPath(); c.moveTo(x - a, y + b); c.lineTo(x, y - b - 1); c.lineTo(x + a, y + b); c.stroke(); }
+    if (type === 'mortar') { c.beginPath(); c.moveTo(x, y + b); c.lineTo(x, y - b - 1); c.moveTo(x - 3, y - b + 2); c.lineTo(x, y - b - 1); c.lineTo(x + 3, y - b + 2); c.stroke(); c.beginPath(); c.arc(x, y + b, 1.8, 0, 7); c.stroke(); }
+    if (type === 'rhino') { c.beginPath(); for (let i = -2; i <= 2; i++) { c.moveTo(x + w * 0.42, y + i * 2); c.lineTo(x + w * 0.56, y + i * 2); } c.stroke(); }
   }
   function text(c, s, x, y, size, color, align = 'center', font = FONT_T, weight = '600') {
     c.font = `${weight} ${size}px ${font}`; c.textAlign = align; c.textBaseline = 'middle';
@@ -90,12 +93,12 @@ const HUD = (() => {
     // squads: markers when far, suppression bars when near
     const far = camState.dist > 650;
     for (const sq of S.squads) {
-      const p = project(cam, sq.x, World.height(sq.x, sq.z) + (sq.type === 'tank' ? 9 : 6) * Units.scale, sq.z);
+      const p = project(cam, sq.x, World.height(sq.x, sq.z) + (Sim.veh(sq) ? 9 : 6) * Units.scale, sq.z);
       if (!p.on || p.x < -20 || p.y < -20 || p.x > W + 20 || p.y > H + 20) continue;
       if (far || sq.state === 'moving') sym(c, p.x, p.y - 6, sq.type, sq.side, far ? 14 : 12);
       if (!far || sq.supp > 0.3) {
         const bw = 26, men = Sim.menAlive(sq), tot = sq.men.length;
-        const hp = sq.type === 'tank' ? sq.hp / 2 : men / tot;
+        const hp = Sim.veh(sq) ? sq.hp / 2 : men / tot;
         c.fillStyle = 'rgba(0,0,0,0.55)'; c.fillRect(p.x - bw / 2, p.y + 4, bw, 6);
         c.fillStyle = sq.side === 'us' ? C.us : C.de; c.fillRect(p.x - bw / 2 + 1, p.y + 5, (bw - 2) * hp, 2);
         if (sq.supp > 0.05) { c.fillStyle = sq.supp > 0.55 ? '#ffcf3a' : '#c9b47a'; c.fillRect(p.x - bw / 2 + 1, p.y + 8, (bw - 2) * sq.supp, 1.6); }

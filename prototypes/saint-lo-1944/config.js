@@ -14,6 +14,11 @@ window.CONFIG = {
   cost_rifle: { value: 60, min: 10, max: 300, step: 5 },
   cost_mg: { value: 80, min: 10, max: 300, step: 5 },
   cost_tank: { value: 220, min: 50, max: 800, step: 10 },
+  cost_mortar: { value: 90, min: 10, max: 400, step: 5 },
+  cost_rhino: { value: 260, min: 50, max: 800, step: 10 },
+  cost_td: { value: 200, min: 50, max: 800, step: 10 },          // M10 / StuG III
+  cost_at: { value: 110, min: 20, max: 400, step: 5 },           // Pak 40
+  mortar_range: { value: 1300, min: 300, max: 2500, step: 50 },  // m
   ai_supply_mult: { value: 0.85, min: 0.3, max: 2, step: 0.05 },   // German supply relative to US (Jabo interdiction)
 
   // ---- Bewegung (movement, m/s) ----

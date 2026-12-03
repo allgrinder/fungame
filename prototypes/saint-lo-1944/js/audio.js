@@ -55,6 +55,8 @@ const Sound = (() => {
         o.connect(f).connect(g).connect(out); o.start(t); o.stop(t + 25);
         noise(t + 12, 6, 900, 300, 0.6, 0.25, 0); break;
       }
+      case 'mortar': thump(t, 140, 0.25, 0.4 * L); noise(t, 0.3, 1200, 300, 0.7, 0.25 * L, pan); break;
+      case 'collapse': noise(t, 2.4, 600, 50, 0.5, 0.9 * L, pan); thump(t + 0.1, 45, 1.5, 0.7 * L); break;
       case 'radio': noise(t, 0.35, 2400, 1800, 4, 0.08, 0, 'bandpass'); noise(t + 0.4, 0.3, 2200, 1600, 4, 0.06, 0, 'bandpass'); break;
     }
   }

@@ -7,12 +7,22 @@
 'use strict';
 const Sim = (() => {
   const M = World.M;
+  // Every unit type, per side. Vehicles (veh) have armour, hit points and a gun with a penetration
+  // table (mm at 100, 500, 1000, 1500 m); the rest are crews of men who can be shot one by one.
   const TYPES = {
     rifle: { us: { name: 'Schützengruppe', men: 12, at: 'Bazooka', atPen: 90 }, de: { name: 'Grenadiergruppe', men: 10, at: 'Panzerfaust', atPen: 160 }, str: 1 },
     mg: { us: { name: 'MG-Trupp .30', men: 5 }, de: { name: 'MG-42-Trupp', men: 5 }, str: 1.6 },
+    mortar: { us: { name: 'Mörsertrupp 81 mm', men: 5 }, de: { name: 'Granatwerfer 8 cm', men: 5 }, str: 1.3 },
+    at: { de: { name: 'Pak 40', men: 4, pen: [143, 135, 116, 98] }, str: 3 },
     tank: { us: { name: 'M4 Sherman', men: 5, pen: [104, 93, 81, 70], armor: { front: 93, side: 38, rear: 38 } },
-            de: { name: 'Panzer IV H', men: 5, pen: [130, 118, 104, 92], armor: { front: 80, side: 30, rear: 20 } }, str: 7 },
+            de: { name: 'Panzer IV H', men: 5, pen: [130, 118, 104, 92], armor: { front: 80, side: 30, rear: 20 } }, str: 7, veh: true },
+    rhino: { us: { name: 'Sherman „Rhino“', men: 5, pen: [104, 93, 81, 70], armor: { front: 93, side: 38, rear: 38 } }, str: 7, veh: true },
+    td: { us: { name: 'M10 Wolverine', men: 5, pen: [125, 116, 102, 89], armor: { front: 62, side: 25, rear: 19 }, open: true },
+          de: { name: 'StuG III G', men: 4, pen: [130, 118, 104, 92], armor: { front: 80, side: 30, rear: 30 }, casemate: true, low: true }, str: 6, veh: true },
   };
+  const veh = sq => !!TYPES[sq.type].veh;
+  // which unit types each side can call up
+  const ROSTER = { us: ['rifle', 'mg', 'mortar', 'tank', 'rhino', 'td'], de: ['rifle', 'mg', 'mortar', 'at', 'tank', 'td'] };
   // penetration by range: 100, 500, 1000, 1500 m (KwK 40 L/48 vs 75 mm M3, APCBC, mm at 0 degrees)
   function penAt(tab, d) {
     const r = [100, 500, 1000, 1500]; if (d <= 100) return tab[0];
@@ -73,16 +83,20 @@ const Sim = (() => {
       squads: [], wrecks: [], shells: [], smokes: [], corpses: [],
       cooldown: { us: { arty: 10, smoke: 0, air: 45 }, de: { arty: 40, smoke: 30, air: 1e9 } },
       planes: [], alerts: [], alertAt: {}, dom: { us: null, de: null },
+      rain: 0, showers: [],    // July 1944 was one of the wettest in years: passing showers
       stats: { us: { lost: 0, killed: 0, tanksLost: 0 }, de: { lost: 0, killed: 0, tanksLost: 0 } },
       fx: [],       // one-step events for the renderer and audio: shots, hits, explosions
       log: [],      // messages for the HUD
     };
+    // a shower every few minutes, each one to two minutes long
+    for (let t = 150 + rng() * 120; t < 7200; t += 220 + rng() * 260) S.showers.push([t, t + 60 + rng() * 70]);
     const G = (node, side, list) => list.forEach(t => spawn(side, t, node));
     G('us_hq', 'us', ['rifle', 'rifle', 'rifle', 'mg', 'tank']);
-    G('sgm', 'us', ['rifle', 'rifle', 'mg']);
+    G('sgm', 'us', ['rifle', 'rifle', 'mg', 'mortar']);
     G('stlo', 'de', ['rifle', 'rifle', 'mg']);
     G('h122', 'de', ['rifle', 'mg']);
-    G('madeleine', 'de', ['rifle', 'mg']);
+    G('madeleine', 'de', ['rifle', 'mg', 'at']);
+    G('stlo', 'de', ['mortar']);
     G('bridge', 'de', ['rifle']);
     return S;
   }
@@ -94,14 +108,14 @@ const Sim = (() => {
       x: n.x + (rng() - 0.5) * 30, z: n.z + (rng() - 0.5) * 30, heading: side === 'us' ? Math.PI / 2 : -Math.PI / 2, turret: 0,
       men: Array.from({ length: spec.men }, (_, i) => ({ alive: true, ox: 0, oz: 0, prone: 0, ph: rng() * 6.28 })),
       supp: 0, lastHit: -99, cool: rng() * 2, atCool: rng() * 4, mgCool: rng(), target: null, state: 'garrison',
-      slot: null, hp: type === 'tank' ? 2 : 0, moving: false, engagedUntil: -1, retreat: false, spawnT: S.t,
+      slot: null, hp: TYPES[type].veh ? 2 : 0, moving: false, engagedUntil: -1, retreat: false, spawnT: S.t,
     };
     S.squads.push(sq); placeAtNode(sq, n);
     return sq;
   }
-  const alive = sq => sq.type === 'tank' ? sq.hp > 0 : sq.men.some(m => m.alive);
+  const alive = sq => veh(sq) ? sq.hp > 0 : sq.men.some(m => m.alive);
   const menAlive = sq => sq.men.reduce((a, m) => a + (m.alive ? 1 : 0), 0);
-  const strength = sq => sq.type === 'tank' ? (sq.hp > 0 ? TYPES.tank.str : 0) : menAlive(sq) / sq.men.length * TYPES[sq.type].str;
+  const strength = sq => veh(sq) ? (sq.hp > 0 ? TYPES[sq.type].str : 0) : menAlive(sq) / sq.men.length * TYPES[sq.type].str;
 
   // ---- cover: take a hedge or a building facing the threat --------------------------------
   function threatDir(n, side) {
@@ -113,9 +127,9 @@ const Sim = (() => {
   function placeAtNode(sq, n) {
     if (sq.slot) { sq.slot.by = 0; sq.slot = null; }
     const [tx, tz] = threatDir(n, sq.side);
-    if (sq.type === 'tank') {
+    if (veh(sq)) {
       // tanks hold on the road or open ground near the centre, hull toward the threat
-      const k = S.squads.filter(o => o.node === n.id && o.type === 'tank' && o !== sq).length;
+      const k = S.squads.filter(o => o.node === n.id && veh(o) && o !== sq).length;
       sq.goal = { x: n.x + tx * 30 - tz * (k * 16 - 8), z: n.z + tz * 30 + tx * (k * 16 - 8) };
       sq.face = Math.atan2(tz, tx);
       return;
@@ -140,7 +154,7 @@ const Sim = (() => {
     const hops = route(fromId, toId, side); if (!hops) return 0;
     let pool = S.squads.filter(sq => sq.side === side && sq.node === fromId && sq.state !== 'moving' && alive(sq) && (!filter || sq.type === filter));
     if (!pool.length) return 0;
-    pool.sort((a, b) => (a.type === 'tank') - (b.type === 'tank') || a.id - b.id);
+    pool.sort((a, b) => veh(a) - veh(b) || a.id - b.id);
     // keep the mix: interleave types
     const byType = {}; pool.forEach(sq => (byType[sq.type] = byType[sq.type] || []).push(sq));
     const n = Math.max(1, Math.round(pool.length * share));
@@ -179,12 +193,13 @@ const Sim = (() => {
   function buy(side, type) {
     const cost = tune['cost_' + type];
     if (S.supply[side] < cost) return false;
-    if (side === 'de' && type === 'tank' && S.t < tune.ai_tank_time) return false;
+    if (!ROSTER[side].includes(type)) return false;
+    if (side === 'de' && (type === 'tank' || type === 'td') && S.t < tune.ai_tank_time) return false;
     const hq = side === 'us' ? 'us_hq' : 'stlo';
     if (nodeById(hq).owner !== side) return false;
     S.supply[side] -= cost;
     const sq = spawn(side, type, hq);
-    if (side === 'de' && type === 'tank') say('de', 'Panzer IV bei Saint-Lô gemeldet');
+    if (side === 'de' && TYPES[type].veh) say('de', `${TYPES[type].de.name} bei Saint-Lô gemeldet`);
     return sq;
   }
   function callArty(side, x, z) {
@@ -202,6 +217,7 @@ const Sim = (() => {
   // line through the target: two rockets at the aim point, .50 calibre strafing along the run.
   function callAir(side, x, z, dirx = 0, dirz = 1) {
     if (S.cooldown[side].air > 0) return false;
+    if (S.rain > 0.3) { say(side, 'Bei diesem Wetter fliegen keine Jabos'); return false; }
     S.cooldown[side].air = tune.air_cooldown;
     const L = Math.hypot(dirx, dirz) || 1; dirx /= L; dirz /= L;
     S.planes.push({ side, x: x - dirx * 2600, z: z - dirz * 2600, dx: dirx, dz: dirz, tx: x, tz: z, t: 0, fired: 0, strafe: 0 });
@@ -221,7 +237,7 @@ const Sim = (() => {
           S.fx.push({ k: 'strafe', x: hx, z: hz, px: pl.x, pz: pl.z });
           for (const o of S.squads) if (o.side !== pl.side && Math.hypot(o.x - hx, o.z - hz) < 22) {
             suppress(o, 0.12);
-            if (o.type !== 'tank') { if (rng() < 0.05 * coverOf(o)) killMan(o); }
+            if (!veh(o)) { if (rng() < 0.05 * coverOf(o)) killMan(o); }
             else if (rng() < 0.01) o.hp = Math.max(0, o.hp - 1);
           }
         }
@@ -260,6 +276,11 @@ const Sim = (() => {
     S.t += dt;
     for (const s of ['us', 'de']) for (const k of ['arty', 'smoke', 'air']) S.cooldown[s][k] = Math.max(0, S.cooldown[s][k] - dt);
     planes(dt); alerts();
+    const raining = S.showers.some(([a, b]) => S.t >= a && S.t < b);
+    const wasRain = S.rain > 0.5;
+    S.rain = Math.max(0, Math.min(1, S.rain + (raining ? 1 : -1) * dt / 12));
+    if (!wasRain && S.rain > 0.5) say('us', 'Regenschauer: Sicht eingeschränkt, Jabos bleiben am Boden');
+    if (wasRain && S.rain <= 0.5) say('us', 'Der Regen lässt nach');
     supply(dt);
     for (const sq of S.squads) if (alive(sq)) { move(sq, dt); formation(sq, dt); }
     for (const sq of S.squads) if (alive(sq)) fight(sq, dt);
@@ -270,7 +291,7 @@ const Sim = (() => {
     for (const sq of S.squads) if (!alive(sq) && !sq.dead) {
       sq.dead = true; if (sq.slot) sq.slot.by = 0;
       S.stats[sq.side].lost++; S.stats[ENEMY[sq.side]].killed++;
-      if (sq.type === 'tank') { S.stats[sq.side].tanksLost++; S.wrecks.push({ x: sq.x, z: sq.z, h: sq.heading, side: sq.side, t: S.t }); S.fx.push({ k: 'brewup', x: sq.x, z: sq.z }); say(sq.side, `${sq.name} abgeschossen`); }
+      if (veh(sq)) { S.stats[sq.side].tanksLost++; S.wrecks.push({ x: sq.x, z: sq.z, h: sq.heading, side: sq.side, t: S.t }); S.fx.push({ k: 'brewup', x: sq.x, z: sq.z }); say(sq.side, `${sq.name} abgeschossen`); }
     }
     S.squads = S.squads.filter(sq => !sq.dead);
     S.corpses = S.corpses.filter(c => S.t - c.t < 240);
@@ -324,12 +345,13 @@ const Sim = (() => {
     const pinned = sq.supp > 0.55;
     const [en, ed] = nearestEnemy(sq, tune.combat_zone);
     const near = !!en;
-    const inf = sq.type !== 'tank';
-    const speed = (near ? (inf ? tune.combat_inf : tune.combat_tank) : (inf ? tune.march_inf : tune.march_tank)) * (sq.type === 'mg' ? 0.9 : 1);
+    const inf = !veh(sq);
+    const slow = sq.type === 'mg' ? 0.9 : sq.type === 'mortar' ? 0.85 : sq.type === 'at' ? 0.5 : 1;   // a towed Pak is slow
+    const speed = (near ? (inf ? tune.combat_inf : tune.combat_tank) : (inf ? tune.march_inf : tune.march_tank)) * slow;
     if (sq.state === 'moving') {
       // a column on the road that meets the enemy stops and fights, unless it is falling back
-      const range = sq.type === 'tank' ? tune.tank_range : sq.type === 'mg' ? tune.mg_range : tune.rifle_range;
-      if (!sq.retreat && en && ed < range * 0.8 && World.los(sq.x, sq.z, en.x, en.z) && sq.type !== 'tank') { sq.engagedUntil = S.t + 6; }
+      const range = veh(sq) ? tune.tank_range : sq.type === 'mg' ? tune.mg_range : tune.rifle_range;
+      if (!sq.retreat && en && ed < range * 0.8 && World.los(sq.x, sq.z, en.x, en.z) && !veh(sq) && sq.type !== 'mortar') { sq.engagedUntil = S.t + 6; }
       if (pinned && !sq.retreat) return;
       // under fire the column fans out and works forward in short rushes instead of marching
       const engaged = sq.engagedUntil > S.t;
@@ -350,13 +372,21 @@ const Sim = (() => {
       }
       return;
     }
+    // the Rhino: a Sherman with steel prongs welded to the bow drives through the hedgerows
+    // toward the enemy, leaving gaps that kill their cover and open lines of sight
+    if (sq.type === 'rhino' && sq.state !== 'moving') {
+      const foe = nearestEnemy(sq, 320)[0];
+      if (foe && !veh(foe)) { const d = Math.hypot(foe.x - sq.x, foe.z - sq.z) || 1; sq.goal = { x: foe.x - (foe.x - sq.x) / d * 35, z: foe.z - (foe.z - sq.z) / d * 35 }; sq.face = Math.atan2(foe.z - sq.z, foe.x - sq.x); }
+      sq.cutCool = (sq.cutCool || 0) - dt;
+      if (sq.cutCool <= 0 && sq.moving) { sq.cutCool = 0.8; const k = World.cutHedges(sq.x + Math.cos(sq.heading) * 5, sq.z + Math.sin(sq.heading) * 5, 7); if (k) S.fx.push({ k: 'breach', x: sq.x, z: sq.z }); }
+    }
     // garrison: walk to the cover slot, then face the threat
     if (sq.goal && !pinned) {
       const dx = sq.goal.x - sq.x, dz = sq.goal.z - sq.z, d = Math.hypot(dx, dz);
       if (d > 1.5) { const st = Math.min(d, speed * dt * (near ? 1 : 0.6)); sq.x += dx / d * st; sq.z += dz / d * st; sq.heading = Math.atan2(dz, dx); sq.moving = true; }
       else if (sq.face !== undefined) {
         let da = sq.face - sq.heading; da = Math.atan2(Math.sin(da), Math.cos(da));
-        sq.heading += Math.sign(da) * Math.min(Math.abs(da), dt * (sq.type === 'tank' ? 0.6 : 3));
+        sq.heading += Math.sign(da) * Math.min(Math.abs(da), dt * (veh(sq) ? 0.6 : 3));
       }
     }
     // a broken unit falls back on its own
@@ -368,7 +398,7 @@ const Sim = (() => {
 
   // men spread out: a column on the march, a firing line along the hedge when deployed
   function formation(sq, dt) {
-    if (sq.type === 'tank') return;
+    if (veh(sq)) return;
     const live = sq.men.filter(m => m.alive), n = live.length;
     const h = sq.heading, ca = Math.cos(h), sa = Math.sin(h);
     const k = Math.min(1, dt * 1.5);
@@ -378,7 +408,7 @@ const Sim = (() => {
         const back = -i * 3.2, side = (i % 2 ? 1 : -1) * 2.2;         // two files either side of the road
         fx = ca * back - sa * side; fz = sa * back + ca * side;
       } else {
-        const lat = (i - (n - 1) / 2) * (sq.type === 'mg' ? 1.6 : 3.4), dep = ((i * 7) % 3) * 0.9 - 1;
+        const lat = (i - (n - 1) / 2) * (sq.type === 'mg' || sq.type === 'at' || sq.type === 'mortar' ? 1.5 : 3.4), dep = ((i * 7) % 3) * 0.9 - 1;
         fx = ca * dep - sa * lat; fz = sa * dep + ca * lat;
       }
       m.ox += (fx - m.ox) * k; m.oz += (fz - m.oz) * k;
@@ -397,13 +427,13 @@ const Sim = (() => {
     return false;
   }
   function coverOf(sq) {
-    if (sq.type === 'tank') return 1;
+    if (veh(sq)) return 1;
     if (sq.moving) return tune.moving_penalty;
     const c = World.coverAt(sq.x, sq.z);
-    const slot = sq.slot && Math.hypot(sq.slot.x - sq.x, sq.slot.z - sq.z) < 8 ? sq.slot.kind : 0;
+    const slot = sq.slot && Math.hypot(sq.slot.x - sq.x, sq.slot.z - sq.z) < 8 ? Math.min(sq.slot.kind, World.coverAt(sq.slot.x, sq.slot.z) === 2 ? 2 : World.coverAt(sq.slot.x, sq.slot.z) === 1 ? 1 : 0) : 0;
     const k = Math.max(c === 2 ? 2 : c === 1 ? 1 : 0, slot);
     const base = k === 2 ? tune.cover_building : k === 1 ? tune.cover_hedge : (c === 3 ? 0.55 : 1);
-    return base * (sq.supp > 0.55 ? 0.6 : 1);   // pinned men hug the ground
+    return base * (sq.supp > 0.55 ? 0.6 : 1) * (sq.type === 'at' ? 0.6 : 1);   // pinned men hug the ground; a dug-in Pak is a small target
   }
   const rangeFall = (d, eff) => Math.max(0.05, Math.min(1.2, eff / Math.max(d, 25)));
   function killMan(sq, by) {
@@ -411,14 +441,14 @@ const Sim = (() => {
     const m = live[(rng() * live.length) | 0]; m.alive = false;
     S.corpses.push({ x: sq.x + m.ox, z: sq.z + m.oz, side: sq.side, h: rng() * 6.28, t: S.t });
   }
-  function suppress(sq, amt) { sq.supp = Math.min(1, sq.supp + amt * (sq.type === 'tank' ? 0.25 : 1)); sq.lastHit = S.t; }
+  function suppress(sq, amt) { sq.supp = Math.min(1, sq.supp + amt * (veh(sq) ? 0.25 : 1)); sq.lastHit = S.t; }
 
   function pickTarget(sq, range, prefer) {
     let best = null, bs = -1e9;
     for (const o of S.squads) {
       if (o.side === sq.side || !alive(o)) continue;
-      const d = Math.hypot(o.x - sq.x, o.z - sq.z); if (d > range) continue;
-      if (!World.los(sq.x, sq.z, o.x, o.z, sq.type === 'tank' ? 2.6 : 1.4, o.type === 'tank' ? 2.4 : 1.2)) continue;
+      const d = Math.hypot(o.x - sq.x, o.z - sq.z); if (d > range * (1 - 0.35 * S.rain)) continue;
+      if (!World.los(sq.x, sq.z, o.x, o.z, veh(sq) ? 2.6 : 1.4, veh(o) ? 2.4 : 1.2)) continue;
       const s = -d + (prefer(o) || 0) + (o === sq.target ? 120 : 0);
       if (s > bs) { bs = s; best = o; }
     }
@@ -435,9 +465,9 @@ const Sim = (() => {
     if (sq.type === 'rifle') {
       if (sq.cool <= 0) {
         sq.cool = 2.0 + rng() * 0.6;
-        const t = pickTarget(sq, tune.rifle_range, o => o.type === 'tank' ? -200 : 0);
+        const t = pickTarget(sq, tune.rifle_range, o => veh(o) ? -200 : 0);
         sq.target = t;
-        if (t && t.type !== 'tank') {
+        if (t && !veh(t)) {
           const d = Math.hypot(t.x - sq.x, t.z - sq.z), sm = smokeBetween(sq.x, sq.z, t.x, t.z) ? 0.12 : 1;
           const men = sq.men.filter(m => m.alive).length;
           const p = tune.hit_rifle * rangeFall(d, 100) * coverOf(t) * shaky * sup * sm;
@@ -448,8 +478,8 @@ const Sim = (() => {
       }
       // anti-tank at close range: the bazooka team or a Panzerfaust
       if (sq.atCool <= 0) {
-        const tk = pickTarget(sq, tune.at_close_range, o => o.type === 'tank' ? 500 : -1e9);
-        if (tk && tk.type === 'tank') {
+        const tk = pickTarget(sq, tune.at_close_range, o => veh(o) ? 500 : -1e9);
+        if (tk && veh(tk)) {
           sq.atCool = sq.side === 'us' ? 9 : 12;
           const d = Math.hypot(tk.x - sq.x, tk.z - sq.z);
           const hit = rng() < 0.75 * rangeFall(d, 50) * shaky;
@@ -460,9 +490,9 @@ const Sim = (() => {
     } else if (sq.type === 'mg') {
       if (sq.cool <= 0) {
         sq.cool = 1.15 + rng() * 0.4;
-        const t = pickTarget(sq, tune.mg_range, o => o.type === 'tank' ? -400 : o.moving ? 80 : 0);
+        const t = pickTarget(sq, tune.mg_range, o => veh(o) ? -400 : o.moving ? 80 : 0);
         sq.target = t;
-        if (t && t.type !== 'tank') {
+        if (t && !veh(t)) {
           const d = Math.hypot(t.x - sq.x, t.z - sq.z), sm = smokeBetween(sq.x, sq.z, t.x, t.z) ? 0.12 : 1;
           const crew = menAlive(sq) / sq.men.length;
           const rof = sq.side === 'de' ? 1.25 : 1;   // the MG 42 fired about twice as fast as the M1919
@@ -473,25 +503,76 @@ const Sim = (() => {
           S.fx.push({ k: 'mg', side: sq.side, from: sq.id, to: t.id });
         }
       }
-    } else if (sq.type === 'tank') {
-      const t = pickTarget(sq, tune.tank_range, o => o.type === 'tank' ? 400 : o.type === 'mg' ? 60 : 0);
+    } else if (sq.type === 'mortar') {
+      // indirect fire: anything a friendly unit can see within range, no line of sight needed
+      if (sq.cool <= 0) {
+        sq.cool = 7.5 + rng() * 2;
+        let best = null, bs = -1e9;
+        for (const o of S.squads) {
+          if (o.side === sq.side || !alive(o)) continue;
+          const d = Math.hypot(o.x - sq.x, o.z - sq.z); if (d > tune.mortar_range || d < 90) continue;
+          const seen = S.squads.some(f => f.side === sq.side && Math.hypot(f.x - o.x, f.z - o.z) < 420 && World.los(f.x, f.z, o.x, o.z));
+          if (!seen) continue;
+          const sc = (veh(o) ? -150 : 0) + (o.state !== 'moving' ? 60 : 0) + (o.type === 'at' || o.type === 'mg' ? 80 : 0) - d * 0.05 + rng() * 30;
+          if (sc > bs) { bs = sc; best = o; }
+        }
+        sq.target = best;
+        if (best) {
+          const d = Math.hypot(best.x - sq.x, best.z - sq.z), spread = 10 + d * 0.025;
+          S.shells.push({ side: sq.side, x: best.x + (rng() - 0.5) * spread * 2, z: best.z + (rng() - 0.5) * spread * 2, t: S.t + 3 + d / 300, kind: 'mortar' });
+          S.fx.push({ k: 'mortar', side: sq.side, from: sq.id });
+        }
+      }
+    } else if (sq.type === 'at') {
+      // the Pak 40: an anti-tank gun that waits behind a hedge for a flank
+      if (sq.cool <= 0) {
+        const t = pickTarget(sq, tune.tank_range, o => veh(o) ? 500 : -300);
+        sq.target = t;
+        if (t) {
+          const want = Math.atan2(t.z - sq.z, t.x - sq.x);
+          sq.heading = want;
+          const d = Math.hypot(t.x - sq.x, t.z - sq.z), sm = smokeBetween(sq.x, sq.z, t.x, t.z) ? 0.1 : 1;
+          const crew = menAlive(sq) / sq.men.length;
+          sq.cool = (4.5 + rng()) / Math.max(0.4, crew);
+          if (veh(t)) {
+            const hit = rng() < (0.95 - d / 1600) * sm * shaky * sup * (t.moving ? 0.6 : 1);
+            S.fx.push({ k: 'cannon', side: sq.side, from: sq.id, to: t.id, hit, ap: true });
+            if (hit) armourHit(t, sq, penAt(TYPES.at.de.pen, d) * (0.9 + rng() * 0.2), d);
+          } else {
+            const ex = t.x + (rng() - 0.5) * 10, ez = t.z + (rng() - 0.5) * 10;
+            S.fx.push({ k: 'cannon', side: sq.side, from: sq.id, to: t.id, hit: true, ap: false, x: ex, z: ez });
+            blast(ex, ez, 4, 10, 0.4 * sm, sq.side, false);
+            sq.cool += 4;
+          }
+        } else sq.cool = 1;
+      }
+    } else if (veh(sq)) {
+      const spec = TYPES[sq.type][sq.side];
+      const t = pickTarget(sq, tune.tank_range, o => veh(o) ? 400 : o.type === 'at' ? 300 : o.type === 'mg' ? 60 : 0);
       sq.target = t;
       if (t) {
         const want = Math.atan2(t.z - sq.z, t.x - sq.x) - sq.heading;
         let da = Math.atan2(Math.sin(want - sq.turret), Math.cos(want - sq.turret));
-        sq.turret += Math.sign(da) * Math.min(Math.abs(da), dt * 0.45);     // hand-cranked traverse, about 25 degrees a second
+        if (spec.casemate) {
+          // no turret: a StuG swings the whole hull, the gun traverses only a few degrees
+          if (sq.state !== 'moving') sq.face = Math.atan2(t.z - sq.z, t.x - sq.x);
+          const lim = 0.18, tgt = Math.max(-lim, Math.min(lim, Math.atan2(Math.sin(want), Math.cos(want))));
+          sq.turret += Math.sign(tgt - sq.turret) * Math.min(Math.abs(tgt - sq.turret), dt * 0.3);
+          da = Math.atan2(Math.sin(want - sq.turret), Math.cos(want - sq.turret));
+        } else sq.turret += Math.sign(da) * Math.min(Math.abs(da), dt * (spec.open ? 0.3 : 0.45));   // hand-cranked traverse; the M10's was slower still
         // a stopped tank in a garrison swings its hull toward an enemy tank: thickest armour forward
-        if (t.type === 'tank' && sq.state !== 'moving') sq.face = Math.atan2(t.z - sq.z, t.x - sq.x);
+        if (veh(t) && sq.state !== 'moving') sq.face = Math.atan2(t.z - sq.z, t.x - sq.x);
         const aimed = Math.abs(da) < 0.06;
         const d = Math.hypot(t.x - sq.x, t.z - sq.z), sm = smokeBetween(sq.x, sq.z, t.x, t.z) ? 0.1 : 1;
         if (aimed && sq.cool <= 0) {
           sq.cool = 6.5 + rng() * 1.5;
           const moveP = sq.moving ? 0.25 : 1;
-          if (t.type === 'tank') {
-            const p = (0.92 - d / 1500) * moveP * sm * shaky * sup;
+          if (veh(t)) {
+            const low = TYPES[t.type][t.side] && TYPES[t.type][t.side].low ? 0.8 : 1;
+            const p = (0.92 - d / 1500) * moveP * sm * shaky * sup * low;
             const hit = rng() < p;
             S.fx.push({ k: 'cannon', side: sq.side, from: sq.id, to: t.id, hit, ap: true });
-            if (hit) armourHit(t, sq, penAt(TYPES.tank[sq.side].pen, d) * (0.9 + rng() * 0.2), d);
+            if (hit) armourHit(t, sq, penAt(spec.pen, d) * (0.9 + rng() * 0.2), d);
           } else {
             // high explosive into the hedge
             const ex = t.x + (rng() - 0.5) * d * 0.05, ez = t.z + (rng() - 0.5) * d * 0.05;
@@ -499,7 +580,7 @@ const Sim = (() => {
             blast(ex, ez, 6, 14, 0.55 * sm, sq.side, false);
           }
         }
-        if (t.type !== 'tank' && sq.mgCool <= 0 && d < tune.mg_range * 0.8) {
+        if (!veh(t) && sq.mgCool <= 0 && d < tune.mg_range * 0.8) {
           sq.mgCool = 1.3 + rng() * 0.4;
           const p = tune.hit_mg * 0.7 * rangeFall(d, 200) * coverOf(t) * sm * shaky;
           if (rng() < p) killMan(t, sq);
@@ -513,7 +594,7 @@ const Sim = (() => {
     // which face was hit: angle between the shot and the target's hull
     const shot = Math.atan2(by.z - tk.z, by.x - tk.x);
     let rel = Math.abs(Math.atan2(Math.sin(shot - tk.heading), Math.cos(shot - tk.heading)));
-    const A = TYPES.tank[tk.side].armor;
+    const A = TYPES[tk.type][tk.side].armor;
     const face = rel < 0.75 ? 'front' : rel > 2.4 ? 'rear' : 'side';
     // obliquity: the further off-axis within the face, the thicker the plate the round meets
     const off = face === 'front' ? rel : face === 'rear' ? Math.PI - rel : Math.abs(rel - Math.PI / 2);
@@ -529,7 +610,11 @@ const Sim = (() => {
     for (const o of S.squads) {
       if (!alive(o)) continue;
       const d = Math.hypot(o.x - x, o.z - z);
-      if (o.type === 'tank') { if (d < (big ? 4 : 2.5) && rng() < (big ? 0.25 : 0.05)) { o.hp = Math.max(0, o.hp - 1); } if (d < rSupp) suppress(o, 0.2); continue; }
+      if (veh(o)) {
+        const open = TYPES[o.type][o.side].open ? 3 : 1;
+        if (d < (big ? 4 : 2.5) * (open > 1 ? 2 : 1) && rng() < (big ? 0.25 : 0.05) * open) { o.hp = Math.max(0, o.hp - 1); }
+        if (d < rSupp) suppress(o, 0.2 * open); continue;
+      }
       if (d > rSupp + 12) continue;
       for (const m of o.men) {
         if (!m.alive) continue;
@@ -549,6 +634,10 @@ const Sim = (() => {
       const big = sh.kind === 'he105' || sh.kind === 'rocket';
       S.fx.push({ k: 'shell', x: sh.x, z: sh.z, big });
       blast(sh.x, sh.z, big ? 9 : 6, big ? 35 : 22, big ? 0.7 : 0.5, sh.side, big);
+      // heavy shells tear gaps in the hedgerows and bring houses down
+      if (big) { if (World.cutHedges(sh.x, sh.z, 5)) S.fx.push({ k: 'breach', x: sh.x, z: sh.z }); }
+      const fell = World.damageBuildings(sh.x, sh.z, big ? 9 : 5, big ? 1 : 0.4);
+      for (const b of fell) S.fx.push({ k: 'collapse', x: b[0], z: b[1] });
     }
     S.shells = rest;
   }
@@ -559,7 +648,7 @@ const Sim = (() => {
       for (const sq of S.squads) {
         if (!alive(sq) || sq.state === 'moving') continue;
         if (Math.hypot(sq.x - n.x, sq.z - n.z) > 170) continue;
-        const w = sq.type === 'tank' ? 4 : menAlive(sq);
+        const w = veh(sq) ? 4 : menAlive(sq);
         if (sq.side === 'us') us += w; else de += w;
       }
       n.us = us; n.de = de;
@@ -579,7 +668,7 @@ const Sim = (() => {
   }
 
   return {
-    TYPES, BONUS, reset, step, send, buy, callArty, callSmoke, callAir, orderRetreat, alive, menAlive, strength, route, neighbours, nodeById, say,
+    TYPES, ROSTER, veh, BONUS, reset, step, send, buy, callArty, callSmoke, callAir, orderRetreat, alive, menAlive, strength, route, neighbours, nodeById, say,
     get S() { return S; }, ENEMY,
   };
 })();

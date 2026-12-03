@@ -103,7 +103,32 @@ const FX = (() => {
     };
   }
 
+  // rain: streaks falling in a box around the point the camera looks at
+  let rain = null;
+  function Rain(n) {
+    const pos = new Float32Array(n * 6), seeds = [];
+    for (let i = 0; i < n; i++) seeds.push([fRand(), fRand(), fRand()]);
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+    const mat = new THREE.LineBasicMaterial({ color: 0xb8c0c4, transparent: true, opacity: 0, depthWrite: false });
+    const lines = new THREE.LineSegments(g, mat); lines.frustumCulled = false;
+    let t = 0;
+    return { lines, update(dt, cx, cy, cz, size, amount) {
+      t += dt; mat.opacity = 0.2 * amount; lines.visible = amount > 0.02;
+      if (!lines.visible) return;
+      const H = size * 0.7, len = size * 0.018;
+      g.setDrawRange(0, Math.floor(n * Math.min(1, amount * 1.2)) * 2);
+      for (let i = 0; i < n; i++) {
+        const [a, b, c] = seeds[i];
+        const x = cx + (a - 0.5) * size, z = cz + (b - 0.5) * size;
+        const y = cy + H - ((c * H + t * 60) % H);
+        pos[i * 6] = x; pos[i * 6 + 1] = y; pos[i * 6 + 2] = z;
+        pos[i * 6 + 3] = x - 0.08 * len; pos[i * 6 + 4] = y - len; pos[i * 6 + 5] = z;
+      }
+      g.attributes.position.needsUpdate = true;
+    } };
+  }
   function init(sc, cam, rend) {
+    rain = Rain(5000); sc.add(rain.lines);
     scene = sc; camera = cam; renderer = rend;
     smoke = Pool(5000, false); fire = Pool(2500, true); tracers = Tracers(600);
     scene.add(smoke.pts); scene.add(fire.pts); scene.add(tracers.lines);
@@ -183,7 +208,7 @@ const FX = (() => {
     for (const l of lights) { const left = l.userData.until - now; l.intensity = left > 0 ? l.userData.p0 * left / l.userData.dur : 0; }
   }
   return {
-    init, update, muzzle, explosion, smokeScreen, brewup, dust, flash,
+    init, update, muzzle, rain: (...a) => rain && rain.update(...a), explosion, smokeScreen, brewup, dust, flash,
     tracer: (a, b, c, sp, len) => tracers.add(a, b, c, sp, len),
     city: (x, z, rate = 1.2) => emitters.push({ x, z, until: 1e9, rate, kind: 'city', acc: 0 }),
     clear() { emitters = []; },

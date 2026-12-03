@@ -85,11 +85,11 @@ const World = (() => {
     scarDirty = true;
   }
 
-  const CLOUD = { value: 0 };   // drifting cloud shadows, shared by the ground and the foliage
+  const CLOUD = { value: 0 }, WET = { value: 0 };   // drifting cloud shadows, shared by the ground and the foliage
   const GLSL_CLOUD = `uniform float uCloud;
     float cloudShade(vec2 xz){ vec2 q = xz * 0.0016 + vec2(uCloud * 0.012, uCloud * 0.006);
       float c = vnoise(vec3(q, 0.0)) * 0.65 + vnoise(vec3(q * 2.7, 1.0)) * 0.35;
-      return 1.0 - smoothstep(0.5, 0.72, c) * 0.34; }`;
+      return 1.0 - smoothstep(0.5, 0.72, c) * 0.24; }`;
   const GLSL_NOISE = `
     float hash3(vec3 p){ p = fract(p*0.3183099+vec3(.1,.2,.3)); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
     float vnoise(vec3 x){ vec3 i=floor(x), f=fract(x); f=f*f*(3.0-2.0*f);
@@ -108,12 +108,13 @@ const World = (() => {
       rubD: { value: tex(T.rubble_d, true) }, rubN: { value: tex(T.rubble_n, true, false) },
     };
     mat.onBeforeCompile = sh => {
-      Object.assign(sh.uniforms, U); sh.uniforms.uCloud = CLOUD;
+      Object.assign(sh.uniforms, U); sh.uniforms.uCloud = CLOUD; sh.uniforms.uWet = WET;
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vWXZ;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWXZ = (modelMatrix * vec4(transformed,1.0)).xz;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
         varying vec2 vWXZ;
         uniform sampler2D maskMap, scarMap, grassD, grassN, dirtD, dirtN, gravD, gravN, rubD, rubN;
+        uniform float uWet;
         ${GLSL_NOISE}
         ${GLSL_CLOUD}
         vec3 detN; float roadW;`)
@@ -133,12 +134,15 @@ const World = (() => {
           vec3 col = macro.rgb * mix(vec3(1.0), vec3(lumD) * 0.55 + detail * 0.45, 0.85);
           col = mix(col, r * 1.05, mk.r * 0.75);
           float rub = clamp(mk.b + sc.g * 0.9, 0.0, 1.0);
-          col = mix(col, u * vec3(1.15, 1.08, 1.0), rub * 0.8);
+          col = mix(col, u * vec3(0.82, 0.78, 0.74), rub * 0.75);
           col = mix(col, col * 0.25, clamp(sc.r * 1.2, 0.0, 0.85));                   // crater scorch
           float far = vnoise(vec3(vWXZ * 0.004, 0.0));
           col *= (0.9 + 0.2 * far) * 1.32;
           float lc = dot(col, vec3(0.333)); col = mix(vec3(lc), col, 1.18);
-          diffuseColor.rgb *= col * cloudShade(vWXZ);
+          // rain: everything darkens, the lanes turn to brown mud
+          col = mix(col, col * vec3(0.72, 0.7, 0.66), uWet);
+          col = mix(col, vec3(0.2, 0.15, 0.1), uWet * mk.r * 0.55);
+          diffuseColor.rgb *= col * mix(cloudShade(vWXZ), 1.0, uWet * 0.8);
           roadW = mk.r;
           vec3 nG = texture2D(grassN, uvA).xyz * 2.0 - 1.0;
           vec3 nD = texture2D(dirtN, uvA).xyz * 2.0 - 1.0;
@@ -148,7 +152,7 @@ const World = (() => {
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
           normal = normalize(normal + (viewMatrix * vec4(detN.x, 0.0, -detN.y, 0.0)).xyz * 0.55);`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-          roughnessFactor = mix(0.97, 0.85, roadW);`);
+          roughnessFactor = mix(mix(0.97, 0.85, roadW), mix(0.62, 0.28, roadW), uWet);`);
     };
     return mat;
   }
@@ -296,8 +300,9 @@ const World = (() => {
       const list = per[c]; if (!list.length) continue;
       const pieces = list.map(i => ({ i, k1: 0.75 + vr() * 0.55, k2: 0.75 + vr() * 0.55, wide: 0.85 + vr() * 0.35, tint: 0.8 + vr() * 0.4, olive: vr() }));
       const make = prof => {
-        const P = [], C = [];
+        const P = [], C = [], starts = [];
         for (const pc of pieces) {
+          starts.push(P.length / 3);
           const i = pc.i, x = HG[i], z = HG[i + 1], a = HG[i + 2], ca = Math.cos(a), sa = Math.sin(a);
           const nx = -sa, nz = ca, L = 4.3;
           const ring = (t, k) => prof.map(([px, py, bush]) => {
@@ -319,6 +324,8 @@ const World = (() => {
         g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
         g.computeVertexNormals(); g.computeBoundingSphere();
         const m = new THREE.Mesh(g, mat); m.castShadow = true; m.receiveShadow = true; scene.add(m);
+        const per = (prof.length - 1) * 6;
+        pieces.forEach((pc, k) => { (hedgeRefs[pc.i / 3] = hedgeRefs[pc.i / 3] || []).push({ geo: g, start: starts[k], count: per }); });
         return m;
       };
       const hi = make(profHi), lo = make(profLo); lo.visible = false;
@@ -326,6 +333,33 @@ const World = (() => {
     }
   }
   const hedgeChunks = [];
+  const hedgeRefs = [], hedgeCut = new Uint8Array(HG.length / 3);
+  // hedge pieces by 40 m cell, to find the ones near a shell burst quickly
+  const HCELL = 40, hedgeGrid = new Map();
+  for (let i = 0; i < HG.length; i += 3) { const k = Math.floor(HG[i] / HCELL) + ',' + Math.floor(HG[i + 1] / HCELL); (hedgeGrid.get(k) || hedgeGrid.set(k, []).get(k)).push(i / 3); }
+  // tear a gap: the piece sinks into the ground and stops hiding or covering anyone
+  function cutHedges(x, z, r) {
+    let n = 0;
+    const touched = new Set();
+    for (let gx = Math.floor((x - r - 5) / HCELL); gx <= Math.floor((x + r + 5) / HCELL); gx++)
+      for (let gz = Math.floor((z - r - 5) / HCELL); gz <= Math.floor((z + r + 5) / HCELL); gz++)
+        for (const j of hedgeGrid.get(gx + ',' + gz) || []) {
+          if (hedgeCut[j]) continue;
+          const hx = HG[j * 3], hz = HG[j * 3 + 1], a = HG[j * 3 + 2];
+          if (Math.hypot(hx - x, hz - z) > r + 3) continue;
+          hedgeCut[j] = 1; n++;
+          for (const rf of hedgeRefs[j] || []) {
+            const p = rf.geo.attributes.position;
+            for (let v = rf.start; v < rf.start + rf.count; v++) p.setY(v, p.getY(v) - 6);
+            touched.add(rf.geo);
+          }
+          const ca = Math.cos(a), sa = Math.sin(a);
+          for (let t = -4; t <= 4; t += 2) { const k = cellOf(hx + ca * t, hz + sa * t); if (k >= 0 && occ[k] === 1) occ[k] = 0; }
+        }
+    for (const g of touched) g.attributes.position.needsUpdate = true;
+    if (n) { near.bx = 1e9; scar(x, z, r * 0.8, 0.35); }
+    return n;
+  }
 
   function treeGeometry(hi) {
     // canopy: overlapping lumpy blobs; trunk: a tapered cylinder. The far version has fewer,
@@ -464,71 +498,175 @@ const World = (() => {
     g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     g.computeVertexNormals(); return g;
   }
+  // Each house is put together from parts: storeys, a pitched or steep roof, chimneys at the
+  // gable ends, dormers in town, an L-shaped wing or a lean-to on farms. Walls are Norman rubble
+  // stone, dressed blocks, render or half-timbering; roofs slate, tile or thatch. Every part is
+  // tagged with its building so a house can collapse under shellfire.
+  const BLD = [];            // per building: { x, z, r, hp, type, ranges: [{ geo, start, count }] }
+  let rubbleIM = null, rubbleN = 0;
+  function winOverlay(timber) {
+    // one 4 m x 3 m bay: a window with shutters; on half-timbered walls also the dark frame
+    return canvasTex(256, 192, (g, w, h) => {
+      g.clearRect(0, 0, w, h);
+      if (timber) {
+        g.fillStyle = 'rgba(52,38,26,0.95)';
+        g.fillRect(0, 0, 10, h); g.fillRect(0, h - 12, w, 12); g.fillRect(0, 0, w, 9); g.fillRect(w / 2 - 5, 0, 10, h);
+        g.save(); g.translate(w / 4, h / 2); g.rotate(0.55); g.fillRect(-4, -h * 0.7, 8, h * 1.4); g.restore();
+        g.save(); g.translate(w * 0.78, h / 2); g.rotate(-0.55); g.fillRect(-4, -h * 0.7, 8, h * 1.4); g.restore();
+      }
+      const wx = 82, wy = 52, ww = 46, wh = 64;
+      g.fillStyle = 'rgba(205,198,182,1)'; g.fillRect(wx - 5, wy - 5, ww + 10, wh + 12);            // stone surround
+      g.fillStyle = 'rgba(28,30,30,1)'; g.fillRect(wx, wy, ww, wh);
+      g.fillStyle = 'rgba(70,82,84,1)'; g.fillRect(wx + 4, wy + 4, ww / 2 - 6, wh / 2 - 6); g.fillRect(wx + ww / 2 + 2, wy + 4, ww / 2 - 6, wh / 2 - 6);
+      g.fillRect(wx + 4, wy + wh / 2 + 2, ww / 2 - 6, wh / 2 - 6); g.fillRect(wx + ww / 2 + 2, wy + wh / 2 + 2, ww / 2 - 6, wh / 2 - 6);
+      g.fillStyle = 'rgba(70,88,72,1)'; g.fillRect(wx - 22, wy - 2, 15, wh + 4); g.fillRect(wx + ww + 7, wy - 2, 15, wh + 4);  // shutters
+    }, true);
+  }
+  function wallMaterial(map, overlay, tint = 0xffffff) {
+    const m = new THREE.MeshStandardMaterial({ map, color: tint, roughness: 0.93 });
+    if (overlay) m.onBeforeCompile = sh => {
+      sh.uniforms.winMap = { value: overlay };
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D winMap;')
+        .replace('#include <map_fragment>', `#include <map_fragment>
+          vec4 wn = texture2D(winMap, vMapUv); diffuseColor.rgb = mix(diffuseColor.rgb, wn.rgb, wn.a);`);
+    };
+    return m;
+  }
+  function wallBox(w, h, d) {
+    // UVs: 4 m across, 3 m up (one window bay per storey)
+    const g = new THREE.BoxGeometry(w, h, d).toNonIndexed();
+    const p = g.attributes.position, n = g.attributes.normal, uv = g.attributes.uv;
+    for (let i = 0; i < p.count; i++) {
+      const sideX = Math.abs(n.getX(i)) > 0.5;
+      uv.setXY(i, (sideX ? p.getZ(i) : p.getX(i)) / 4 + 0.5, (p.getY(i) + h / 2) / 3);
+    }
+    return g;
+  }
   function buildBuildings(scene) {
-    const walls = [], roofs = [], ruins = [], rubble = [];
+    const T = window.BTEX;
+    const ptex = src => { const t = tex(src, true); t.anisotropy = 8; return t; };
+    const B = { stone: [], block: [], plaster: [], timber: [], slate: [], tile: [], thatch: [], ruin: [], rubble: [], bare: [] };
+    const owner = new Map();
+    const push = (bucket, g, bi) => { B[bucket].push(g); owner.set(g, bi); };
     const m4 = new THREE.Matrix4(), e = new THREE.Euler(), q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1);
     const place = (g, x, y, z, rot) => { e.set(0, -rot, 0); q.setFromEuler(e); m4.compose(new THREE.Vector3(x, y, z), q, one); g.applyMatrix4(m4); return g; };
-    for (const b of M.buildings) {
+    const stlo = M.nodes.find(n => n.id === 'stlo').pos;
+    const pick = (opts) => { let r = vr(), acc = 0; for (const [k, p] of opts) { acc += p; if (r < acc) return k; } return opts[0][0]; };
+    M.buildings.forEach((b, bi) => {
       const [x, z, rot, w, d, hgt, type] = b;
-      // sit the building on the lowest corner so it never floats on a slope
       const ca = Math.cos(rot), sa = Math.sin(rot);
       let y = Infinity;
       for (const [u, v] of [[-w / 2, -d / 2], [w / 2, -d / 2], [-w / 2, d / 2], [w / 2, d / 2]]) y = Math.min(y, height(x + u * ca - v * sa, z + u * sa + v * ca));
+      const town = Math.hypot(x - stlo[0], z - stlo[1]) < 480;
+      BLD.push({ x, z, rot, w, d, y, type, r: Math.max(w, d) / 2, hp: type === 2 ? 5 : 2.5, ranges: [] });
+      const P = (bucket, g) => push(bucket, place(g, x, y, z, rot), bi);
       if (type === 0 || type === 1) {
-        const hh = type === 1 ? hgt * 0.75 : hgt * 0.68;
-        const wg = boxUV(w, hh + 1.5, d); wg.translate(0, (hh + 1.5) / 2 - 1.5, 0);
-        walls.push(place(wg, x, y, z, rot));
-        const rg = gable(w, d, d * (type === 1 ? 0.45 : 0.62)); rg.translate(0, hh, 0);
-        roofs.push(place(rg, x, y, z, rot));
-        if (type === 0) { const ch = boxUV(0.9, 2.2, 0.9); ch.translate(w * 0.36, hh + d * 0.45, 0); walls.push(place(ch, x, y, z, rot)); }
+        const barn = type === 1;
+        const storeys = barn ? 1 : town ? 2 + (vr() < 0.4 ? 1 : 0) : (vr() < 0.45 ? 2 : 1);
+        const wallH = barn ? 4.2 : storeys * 3 + 0.4;
+        const wallKind = barn ? pick([['stone', 0.75], ['block', 0.25]]) : town ? pick([['plaster', 0.45], ['block', 0.4], ['timber', 0.15]]) : pick([['stone', 0.62], ['block', 0.2], ['timber', 0.1], ['plaster', 0.08]]);
+        const roofKind = town ? pick([['slate', 0.85], ['tile', 0.15]]) : barn ? pick([['thatch', 0.35], ['tile', 0.3], ['slate', 0.35]]) : pick([['slate', 0.55], ['thatch', 0.25], ['tile', 0.2]]);
+        const pitch = roofKind === 'thatch' ? 0.85 : barn ? 0.62 : 0.5 + vr() * 0.2;
+        const wg = wallBox(w, wallH + 1.5, d); wg.translate(0, (wallH + 1.5) / 2 - 1.5, 0); P(barn ? 'bare' : wallKind, wg);
+        const rg = gable(w, d, d * pitch); rg.translate(0, wallH, 0); P(roofKind, rg);
+        // chimneys at one or both gable ends
+        if (!barn) for (const sx of vr() < 0.5 ? [-1, 1] : [vr() < 0.5 ? -1 : 1]) {
+          const ch = wallBox(0.9, 2.4, 1.0); ch.translate(sx * (w / 2 - 0.5), wallH + d * pitch * 0.55, 0); P('block', ch);
+        }
+        // dormers on town roofs
+        if (town && !barn) for (let i = 0, n = Math.floor(w / 5); i < n; i++) {
+          const dx = -w / 2 + (i + 0.5) * w / n, dm = wallBox(1.4, 1.5, 1.4); dm.translate(dx, wallH + 0.9, d / 2 - 1.0); P('plaster', dm);
+          const dr = gable(1.4, 1.6, 0.8); dr.rotateY(Math.PI / 2); dr.translate(dx, wallH + 1.65, d / 2 - 1.0); P('slate', dr);
+        }
+        // an L-shaped wing or a lean-to on farms
+        if (!town && vr() < 0.35) {
+          const lw = d * 0.9, ll = w * (0.4 + vr() * 0.3), side = vr() < 0.5 ? -1 : 1;
+          const wing = wallBox(lw, wallH * 0.8 + 1.5, ll); wing.translate(side * (w / 2 - lw / 2), (wallH * 0.8 + 1.5) / 2 - 1.5, d / 2 + ll / 2 - 0.3); P(barn ? 'bare' : wallKind, wing);
+          const wr = gable(ll, lw, lw * pitch); wr.rotateY(Math.PI / 2); wr.translate(side * (w / 2 - lw / 2), wallH * 0.8, d / 2 + ll / 2 - 0.3); P(roofKind, wr);
+        } else if (!town && vr() < 0.4) {
+          const lt = wallBox(w * 0.6, 2.6, 2.6); lt.translate((vr() - 0.5) * w * 0.3, 0.55, -d / 2 - 1.3); P('bare', lt);
+          const lr = gable(w * 0.6, 2.6, 0.9); lr.translate((vr() - 0.5) * w * 0.3, 1.9, -d / 2 - 1.3); P('tile', lr);
+        }
       } else if (type === 2) {
-        // church: nave, apse-less, west tower with a spire (Notre-Dame lost her spires in 1944)
-        const nave = boxUV(w, hgt + 1.5, d); nave.translate(0, (hgt + 1.5) / 2 - 1.5, 0); walls.push(place(nave, x, y, z, rot));
-        const r = gable(w, d, d * 0.55); r.translate(0, hgt, 0); roofs.push(place(r, x, y, z, rot));
-        const th = hgt * 2.1, tw = boxUV(d * 0.7, th, d * 0.7); tw.translate(-w / 2 - d * 0.2, th / 2 - 1.5, 0); walls.push(place(tw, x, y, z, rot));
+        const nave = wallBox(w, hgt + 1.5, d); nave.translate(0, (hgt + 1.5) / 2 - 1.5, 0); P('block', nave);
+        const r = gable(w, d, d * 0.55); r.translate(0, hgt, 0); P('slate', r);
+        const th = hgt * 2.1, tw = wallBox(d * 0.7, th, d * 0.7); tw.translate(-w / 2 - d * 0.2, th / 2 - 1.5, 0); P('block', tw);
         const sp = new THREE.ConeGeometry(d * 0.5, hgt * 1.3, 4); sp.rotateY(Math.PI / 4); sp.translate(-w / 2 - d * 0.2, th - 1.5 + hgt * 0.65, 0);
-        if (vr() < 0.6) roofs.push(place(sp.toNonIndexed(), x, y, z, rot));
+        if (!town || vr() < 0.4) P('slate', sp.toNonIndexed());
       } else if (type === 3) {
-        // ruin: wall stumps with broken tops, no roof, charred
+        // ruin: wall stumps with broken tops, a surviving gable or chimney stack, charred beams
         const segs = Math.max(2, Math.round(w / 3));
         for (const side of [-1, 1]) for (let i = 0; i < segs; i++) {
-          const sh = hgt * 0.7 * (0.2 + vr() * 0.9); if (sh < 0.6) continue;
-          const g = boxUV(w / segs + 0.05, sh + 1.5, 0.6); g.translate(-w / 2 + (i + 0.5) * w / segs, sh / 2 - 0.75, side * d / 2);
-          ruins.push(place(g, x, y, z, rot));
+          const sh = hgt * 0.8 * (0.15 + vr() * 0.95); if (sh < 0.6) continue;
+          const g = wallBox(w / segs + 0.05, sh + 1.5, 0.6); g.translate(-w / 2 + (i + 0.5) * w / segs, sh / 2 - 0.75, side * d / 2); P('ruin', g);
         }
         for (const side of [-1, 1]) {
-          const sh = hgt * 0.7 * (0.3 + vr() * 0.9);
-          const g = boxUV(0.6, sh + 1.5, d); g.translate(side * w / 2, sh / 2 - 0.75, 0); ruins.push(place(g, x, y, z, rot));
-          // a gable end often survived: the tall jagged triangle above the town's rubble
-          if (vr() < 0.35) { const gg = gable(0.6, d, d * 0.5); gg.rotateY(Math.PI / 2); gg.translate(side * w / 2, sh + 0.7, 0); ruins.push(place(gg, x, y, z, rot)); }
+          const sh = hgt * 0.8 * (0.3 + vr() * 0.9);
+          const g = wallBox(0.6, sh + 1.5, d); g.translate(side * w / 2, sh / 2 - 0.75, 0); P('ruin', g);
+          if (vr() < 0.35) { const gg = gable(0.6, d, d * 0.5); gg.rotateY(Math.PI / 2); gg.translate(side * w / 2, sh + 0.7, 0); P('ruin', gg); }
         }
+        if (vr() < 0.4) { const st = wallBox(1.0, hgt * 1.3, 1.0); st.translate(w * 0.3, hgt * 0.65 - 1, 0); P('ruin', st); }
+        for (let i = 0; i < 3; i++) { const bm = new THREE.BoxGeometry(w * 0.7, 0.25, 0.25).toNonIndexed(); bm.rotateZ((vr() - 0.5) * 0.9); bm.rotateY((vr() - 0.5) * 0.6); bm.translate((vr() - 0.5) * w * 0.4, 1 + vr() * 2, (vr() - 0.5) * d * 0.5); P('rubble', bm); }
         const rb = lumpy(new THREE.SphereGeometry(1, 9, 6, 0, Math.PI * 2, 0, Math.PI / 2), 0.25, x);
-        rb.scale(w * 0.45, 1.6 + vr() * 1.4, d * 0.45); rubble.push(place(rb, x, y, z, rot));
+        rb.scale(w * 0.45, 1.6 + vr() * 1.4, d * 0.45); P('rubble', rb);
       } else {
         const rb = lumpy(new THREE.SphereGeometry(1, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), 0.3, z);
-        rb.scale(w * 0.55, 2.2 + vr() * 1.8, d * 0.6); rubble.push(place(rb, x, y, z, rot));
+        rb.scale(w * 0.55, 2.2 + vr() * 1.8, d * 0.6); P('rubble', rb);
       }
-    }
-    const stone = stoneTex(), slate = slateTex(), ch = charTex();
-    const add = (list, mat) => {
-      if (!list.length) return;
-      const m = new THREE.Mesh(merge(list), mat); m.castShadow = true; m.receiveShadow = true; scene.add(m);
+    });
+    const winO = winOverlay(false), timO = winOverlay(true);
+    const MAT = {
+      stone: wallMaterial(ptex(T.stone), winO), block: wallMaterial(ptex(T.block), winO, 0xb3ab9c), plaster: wallMaterial(ptex(T.plaster), winO, 0xb9b09c),
+      timber: wallMaterial(ptex(T.plaster), timO, 0xc2b8a2), bare: wallMaterial(ptex(T.stone), null),
+      slate: new THREE.MeshStandardMaterial({ map: ptex(T.slate), roughness: 0.72, metalness: 0.05 }),
+      tile: new THREE.MeshStandardMaterial({ map: ptex(T.tile), roughness: 0.85 }),
+      thatch: new THREE.MeshStandardMaterial({ map: ptex(T.thatch), roughness: 1, color: 0xc9b58a }),
+      ruin: wallMaterial(ptex(T.block), null, 0x8f857a), rubble: new THREE.MeshStandardMaterial({ map: charTex(), roughness: 1 }),
     };
-    add(walls, new THREE.MeshStandardMaterial({ map: stone, roughness: 0.92 }));
-    add(roofs, new THREE.MeshStandardMaterial({ map: slate, roughness: 0.7, metalness: 0.05 }));
-    add(ruins, new THREE.MeshStandardMaterial({ map: stone, color: 0x8a8070, roughness: 0.95 }));
-    add(rubble, new THREE.MeshStandardMaterial({ map: ch, roughness: 1 }));
+    for (const k of Object.keys(B)) {
+      const list = B[k].map(g => g.index ? g.toNonIndexed() : g); if (!list.length) continue;
+      const geo = merge(list);
+      let off = 0;
+      list.forEach((g, i) => { const c = g.attributes.position.count, bi = owner.get(B[k][i]); if (bi !== undefined && bi >= 0) BLD[bi].ranges.push({ geo, start: off, count: c }); off += c; });
+      const m = new THREE.Mesh(geo, MAT[k]); m.castShadow = true; m.receiveShadow = true; scene.add(m);
+    }
+    // rubble piles for houses brought down during the battle
+    rubbleIM = new THREE.InstancedMesh(lumpy(new THREE.SphereGeometry(1, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), 0.3, 3.3), MAT.rubble, 300);
+    rubbleIM.count = 0; rubbleIM.castShadow = rubbleIM.receiveShadow = true; rubbleIM.frustumCulled = false; scene.add(rubbleIM);
     // stone bridges over the Vire
     for (const [x, z, a, lvl] of M.bridges) {
       const g = [];
       const deck = boxUV(M.riverW + 26, 1.4, 8); deck.translate(0, lvl + 4.2, 0); g.push(deck);
-      for (const s of [-1, 1]) { const p = boxUV(M.riverW + 26, 1.1, 0.5); p.translate(0, lvl + 5.4, s * 3.8); g.push(p); }
-      for (const s of [-1, 1]) { const pier = boxUV(3, 6, 8.4); pier.translate(s * 7, lvl + 1, 0); g.push(pier); }
-      const m = new THREE.Mesh(merge(g.map(q => place(q, x, 0, z, -a))), new THREE.MeshStandardMaterial({ map: stone, roughness: 0.9 }));
+      for (const s2 of [-1, 1]) { const p = boxUV(M.riverW + 26, 1.1, 0.5); p.translate(0, lvl + 5.4, s2 * 3.8); g.push(p); }
+      for (const s2 of [-1, 1]) { const pier = boxUV(3, 6, 8.4); pier.translate(s2 * 7, lvl + 1, 0); g.push(pier); }
+      const m = new THREE.Mesh(merge(g.map(q2 => place(q2, x, 0, z, -a))), MAT.bare);
       m.castShadow = m.receiveShadow = true; scene.add(m);
     }
   }
-
+  // shellfire: a house hit often enough falls in; its walls become a heap of rubble, which still
+  // gives cover but no longer hides a man standing behind it
+  function damageBuildings(x, z, r, dmg) {
+    const fell = [];
+    for (const b of BLD) {
+      if (b.hp <= 0 || b.type > 2) continue;
+      if (Math.hypot(b.x - x, b.z - z) > r + b.r) continue;
+      b.hp -= dmg;
+      if (b.hp > 0) continue;
+      for (const rg of b.ranges) {
+        const p = rg.geo.attributes.position;
+        for (let i = rg.start; i < rg.start + rg.count; i++) p.setY(i, b.y - 4);
+        p.needsUpdate = true;
+      }
+      if (rubbleN < 300) {
+        const m = new THREE.Matrix4().compose(new THREE.Vector3(b.x, b.y, b.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -b.rot, 0)), new THREE.Vector3(b.w * 0.55, 2.4, b.d * 0.62));
+        rubbleIM.setMatrixAt(rubbleN++, m); rubbleIM.count = rubbleN; rubbleIM.instanceMatrix.needsUpdate = true;
+      }
+      for (let dz = -b.r - 4; dz <= b.r + 4; dz += CELL) for (let dx = -b.r - 4; dx <= b.r + 4; dx += CELL) { const k = cellOf(b.x + dx, b.z + dz); if (k >= 0 && occ[k] === 2) occ[k] = 1; }
+      scar(b.x, b.z, b.r * 1.6, 0.6);
+      fell.push([b.x, b.z]);
+    }
+    return fell;
+  }
   // ---- telegraph poles along the main roads ---------------------------------------------------
   function buildPoles(scene) {
     const pts = [];
@@ -623,11 +761,11 @@ const World = (() => {
   const m4n = new THREE.Matrix4(), qn = new THREE.Quaternion(), en = new THREE.Euler(), sn = new THREE.Vector3(), pn = new THREE.Vector3();
   function updateNear(tx, tz, dist) {
     if (!near.blobs) return;
-    near.blobs.visible = dist < 500; near.grass.visible = dist < 160;
+    near.blobs.visible = dist < 500; near.grass.visible = false;   // grass tufts only paid off at eye level, which the camera no longer reaches
     if (near.blobs.visible && Math.hypot(tx - near.bx, tz - near.bz) > 60) {
       near.bx = tx; near.bz = tz; let n = 0; const R = 220;
       for (let i = 0; i < HG.length && n < 4198; i += 3) {
-        const x = HG[i], z = HG[i + 1]; if (Math.abs(x - tx) > R || Math.abs(z - tz) > R) continue;
+        const x = HG[i], z = HG[i + 1]; if (Math.abs(x - tx) > R || Math.abs(z - tz) > R || hedgeCut[i / 3]) continue;
         const a = HG[i + 2], ca = Math.cos(a), sa = Math.sin(a);
         for (const t of [-2.3, 1.9]) {
           const r1 = hashf(i, t * 10), r2 = hashf(i + 7, t * 13), r3 = hashf(i + 3, t * 17);
@@ -671,5 +809,6 @@ const World = (() => {
     CLOUD.value = t;
     if (scarDirty) { scarTex.needsUpdate = true; scarDirty = false; }
   }
-  return { M, SX, SY, height, inside, los, coverAt, scar, build, update, updateNear, updateLOD, merge, paint, lumpy, canvasTex, boxUV };
+  function setWet(w) { WET.value = w; }
+  return { setWet, M, SX, SY, height, inside, los, coverAt, scar, build, update, updateNear, updateLOD, merge, paint, lumpy, canvasTex, boxUV, cutHedges, damageBuildings };
 })();

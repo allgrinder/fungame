@@ -16,3 +16,22 @@
   tool: "esbuild 0.28.2, one plain script for play from a file"
   date: 2026-11-25
   ships: true
+- path: assets/textures.js
+  origin: cc0
+  source: {vendor: Poly Haven, product: "sparse_grass, brown_mud_leaves_01, gravel_road, burned_ground_01 (diffuse + normal, 512 px)", url: https://polyhaven.com}
+  licence: {id: CC0-1.0}
+  tool: "data/tools/build_map.py (downscale, data URIs; colour and mask maps generated)"
+  date: 2026-11-25
+  ships: true
+- path: assets/map-data.js
+  origin: code
+  tool: "data/tools/build_map.py from AWS Terrain Tiles (Terrarium; EU-DEM/SRTM elevation)"
+  date: 2026-11-25
+  ships: true
+- path: assets/buildtex.js
+  origin: cc0
+  source: {vendor: Poly Haven, product: "old_stone_wall, stone_wall_04, worn_plaster_wall, roof_slates_02, red_slate_roof_tiles_01, thatch_roof_angled", url: https://polyhaven.com}
+  licence: {id: CC0-1.0}
+  tool: "downscaled to 512 px JPEG data URIs"
+  date: 2026-12-03
+  ships: true
