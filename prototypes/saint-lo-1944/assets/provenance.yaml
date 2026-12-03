@@ -35,3 +35,10 @@
   tool: "downscaled to 512 px JPEG data URIs"
   date: 2026-12-03
   ships: true
+- path: assets/textures.js (rubble, ruinwall)
+  origin: cc0
+  source: {vendor: Poly Haven, product: "rubble, broken_wall (diffuse + normal, 512 px)", url: https://polyhaven.com}
+  licence: {id: CC0-1.0}
+  tool: "data/tools/build_map.py"
+  date: 2026-12-03
+  ships: true

@@ -134,7 +134,7 @@ const World = (() => {
           vec3 col = macro.rgb * mix(vec3(1.0), vec3(lumD) * 0.55 + detail * 0.45, 0.85);
           col = mix(col, r * 1.05, mk.r * 0.75);
           float rub = clamp(mk.b + sc.g * 0.9, 0.0, 1.0);
-          col = mix(col, u * vec3(0.82, 0.78, 0.74), rub * 0.75);
+          col = mix(col, u * vec3(0.5, 0.48, 0.46) + col * 0.15, rub * 0.8);
           col = mix(col, col * 0.25, clamp(sc.r * 1.2, 0.0, 0.85));                   // crater scorch
           float far = vnoise(vec3(vWXZ * 0.004, 0.0));
           col *= (0.9 + 0.2 * far) * 1.32;
@@ -384,7 +384,7 @@ const World = (() => {
     const geo = treeGeometry(true), geoLo = treeGeometry(false);
     const mat = foliageMaterial();
     const per = Array.from({ length: CH * CH }, () => []);
-    for (let i = 0; i < TR.length; i += 4) per[chunkOf(TR[i], TR[i + 1])].push(i);
+    for (let i = 0; i < TR.length; i += 4) if (TR[i + 3] !== 4) per[chunkOf(TR[i], TR[i + 1])].push(i);
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), e = new THREE.Euler();
     const col = new THREE.Color();
     // kinds: 0 hedgerow oak, 1 apple (orchard), 2 poplar, 3 wood
@@ -515,20 +515,21 @@ const World = (() => {
         g.save(); g.translate(w * 0.78, h / 2); g.rotate(-0.55); g.fillRect(-4, -h * 0.7, 8, h * 1.4); g.restore();
       }
       const wx = 82, wy = 52, ww = 46, wh = 64;
-      g.fillStyle = 'rgba(205,198,182,1)'; g.fillRect(wx - 5, wy - 5, ww + 10, wh + 12);            // stone surround
-      g.fillStyle = 'rgba(28,30,30,1)'; g.fillRect(wx, wy, ww, wh);
-      g.fillStyle = 'rgba(70,82,84,1)'; g.fillRect(wx + 4, wy + 4, ww / 2 - 6, wh / 2 - 6); g.fillRect(wx + ww / 2 + 2, wy + 4, ww / 2 - 6, wh / 2 - 6);
+      g.fillStyle = 'rgba(160,154,140,0.7)'; g.fillRect(wx - 4, wy - 4, ww + 8, wh + 10);            // stone surround
+      g.fillStyle = 'rgba(58,62,62,0.92)'; g.fillRect(wx, wy, ww, wh);
+      g.fillStyle = 'rgba(92,102,104,0.9)'; g.fillRect(wx + 4, wy + 4, ww / 2 - 6, wh / 2 - 6); g.fillRect(wx + ww / 2 + 2, wy + 4, ww / 2 - 6, wh / 2 - 6);
       g.fillRect(wx + 4, wy + wh / 2 + 2, ww / 2 - 6, wh / 2 - 6); g.fillRect(wx + ww / 2 + 2, wy + wh / 2 + 2, ww / 2 - 6, wh / 2 - 6);
-      g.fillStyle = 'rgba(70,88,72,1)'; g.fillRect(wx - 22, wy - 2, 15, wh + 4); g.fillRect(wx + ww + 7, wy - 2, 15, wh + 4);  // shutters
+      g.fillStyle = 'rgba(84,98,84,0.85)'; g.fillRect(wx - 20, wy - 2, 14, wh + 4); g.fillRect(wx + ww + 6, wy - 2, 14, wh + 4);  // shutters
     }, true);
   }
   function wallMaterial(map, overlay, tint = 0xffffff) {
     const m = new THREE.MeshStandardMaterial({ map, color: tint, roughness: 0.93 });
+    const k = overlay && overlay.image && overlay.image.width === 512 ? '0.5' : '1.0';
     if (overlay) m.onBeforeCompile = sh => {
       sh.uniforms.winMap = { value: overlay };
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D winMap;')
         .replace('#include <map_fragment>', `#include <map_fragment>
-          vec4 wn = texture2D(winMap, vMapUv); diffuseColor.rgb = mix(diffuseColor.rgb, wn.rgb, wn.a);`);
+          vec4 wn = texture2D(winMap, vMapUv * ${k}); diffuseColor.rgb = mix(diffuseColor.rgb, wn.rgb, wn.a);`);
     };
     return m;
   }
@@ -545,7 +546,7 @@ const World = (() => {
   function buildBuildings(scene) {
     const T = window.BTEX;
     const ptex = src => { const t = tex(src, true); t.anisotropy = 8; return t; };
-    const B = { stone: [], block: [], plaster: [], timber: [], slate: [], tile: [], thatch: [], ruin: [], rubble: [], bare: [] };
+    const B = { stone: [], block: [], plaster: [], timber: [], slate: [], tile: [], thatch: [], ruin: [], rubble: [], bare: [], beam: [] };
     const owner = new Map();
     const push = (bucket, g, bi) => { B[bucket].push(g); owner.set(g, bi); };
     const m4 = new THREE.Matrix4(), e = new THREE.Euler(), q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1);
@@ -606,22 +607,22 @@ const World = (() => {
           if (vr() < 0.35) { const gg = gable(0.6, d, d * 0.5); gg.rotateY(Math.PI / 2); gg.translate(side * w / 2, sh + 0.7, 0); P('ruin', gg); }
         }
         if (vr() < 0.4) { const st = wallBox(1.0, hgt * 1.3, 1.0); st.translate(w * 0.3, hgt * 0.65 - 1, 0); P('ruin', st); }
-        for (let i = 0; i < 3; i++) { const bm = new THREE.BoxGeometry(w * 0.7, 0.25, 0.25).toNonIndexed(); bm.rotateZ((vr() - 0.5) * 0.9); bm.rotateY((vr() - 0.5) * 0.6); bm.translate((vr() - 0.5) * w * 0.4, 1 + vr() * 2, (vr() - 0.5) * d * 0.5); P('rubble', bm); }
-        const rb = lumpy(new THREE.SphereGeometry(1, 9, 6, 0, Math.PI * 2, 0, Math.PI / 2), 0.25, x);
-        rb.scale(w * 0.45, 1.6 + vr() * 1.4, d * 0.45); P('rubble', rb);
+        for (let i = 0; i < 3; i++) { const bm = new THREE.BoxGeometry(w * 0.7, 0.25, 0.25).toNonIndexed(); bm.rotateZ((vr() - 0.5) * 0.9); bm.rotateY((vr() - 0.5) * 0.6); bm.translate((vr() - 0.5) * w * 0.4, 1 + vr() * 2, (vr() - 0.5) * d * 0.5); P('beam', bm); }
+        const rb = lumpy(new THREE.SphereGeometry(1, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), 0.35, x);
+        rb.scale(w * 0.5, 1.0 + vr() * 1.2, d * 0.5); P('rubble', rb);
       } else {
-        const rb = lumpy(new THREE.SphereGeometry(1, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), 0.3, z);
-        rb.scale(w * 0.55, 2.2 + vr() * 1.8, d * 0.6); P('rubble', rb);
+        const rb = lumpy(new THREE.SphereGeometry(1, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), 0.4, z);
+        rb.scale(w * 0.6, 1.6 + vr() * 1.4, d * 0.65); P('rubble', rb);
       }
     });
     const winO = winOverlay(false), timO = winOverlay(true);
     const MAT = {
       stone: wallMaterial(ptex(T.stone), winO), block: wallMaterial(ptex(T.block), winO, 0xb3ab9c), plaster: wallMaterial(ptex(T.plaster), winO, 0xb9b09c),
       timber: wallMaterial(ptex(T.plaster), timO, 0xc2b8a2), bare: wallMaterial(ptex(T.stone), null),
-      slate: new THREE.MeshStandardMaterial({ map: ptex(T.slate), roughness: 0.72, metalness: 0.05 }),
-      tile: new THREE.MeshStandardMaterial({ map: ptex(T.tile), roughness: 0.85 }),
-      thatch: new THREE.MeshStandardMaterial({ map: ptex(T.thatch), roughness: 1, color: 0xc9b58a }),
-      ruin: wallMaterial(ptex(T.block), null, 0x8f857a), rubble: new THREE.MeshStandardMaterial({ map: charTex(), roughness: 1 }),
+      slate: new THREE.MeshStandardMaterial({ map: ptex(T.slate), color: 0x6c737a, roughness: 0.72, metalness: 0.05 }),
+      tile: new THREE.MeshStandardMaterial({ map: ptex(T.tile), color: 0xa89a8c, roughness: 0.85 }),
+      thatch: new THREE.MeshStandardMaterial({ map: ptex(T.thatch), roughness: 1, color: 0x9c8c6c }),
+      ruin: wallMaterial(ptex(window.TEX.ruinwall_d), ruinOverlay(), 0x9a948a), rubble: new THREE.MeshStandardMaterial({ map: ptex(window.TEX.rubble_d), color: 0xa49c90, roughness: 1 }), beam: new THREE.MeshStandardMaterial({ color: 0x2b221b, roughness: 0.95 }),
     };
     for (const k of Object.keys(B)) {
       const list = B[k].map(g => g.index ? g.toNonIndexed() : g); if (!list.length) continue;
@@ -630,8 +631,10 @@ const World = (() => {
       list.forEach((g, i) => { const c = g.attributes.position.count, bi = owner.get(B[k][i]); if (bi !== undefined && bi >= 0) BLD[bi].ranges.push({ geo, start: off, count: c }); off += c; });
       const m = new THREE.Mesh(geo, MAT[k]); m.castShadow = true; m.receiveShadow = true; scene.add(m);
     }
+    initDebris(scene, MAT, ptex);
+    BLD.forEach(b => { if (b.type === 3 || b.type === 4) spill(b, b.type === 4 ? 26 : 18); });
     // rubble piles for houses brought down during the battle
-    rubbleIM = new THREE.InstancedMesh(lumpy(new THREE.SphereGeometry(1, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), 0.3, 3.3), MAT.rubble, 300);
+    rubbleIM = new THREE.InstancedMesh(lumpy(new THREE.SphereGeometry(1, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), 0.35, 3.3), MAT.rubble, 300);
     rubbleIM.count = 0; rubbleIM.castShadow = rubbleIM.receiveShadow = true; rubbleIM.frustumCulled = false; scene.add(rubbleIM);
     // stone bridges over the Vire
     for (const [x, z, a, lvl] of M.bridges) {
@@ -643,6 +646,115 @@ const World = (() => {
       m.castShadow = m.receiveShadow = true; scene.add(m);
     }
   }
+  // ---- debris: masonry blocks, broken beams and slates strewn around every ruin -------------
+  const DEB = { chunks: null, beams: null, nc: 0, nb: 0 };
+  function initDebris(scene, MAT, ptex) {
+    const cg = new THREE.IcosahedronGeometry(0.5, 0); cg.scale(1.2, 0.55, 0.9);
+    const cm = new THREE.MeshStandardMaterial({ map: ptex(window.TEX.ruinwall_d), roughness: 0.95 });
+    DEB.chunks = new THREE.InstancedMesh(cg, cm, 22000); DEB.chunks.count = 0;
+    DEB.beams = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.2, 0.22), MAT.beam, 4000); DEB.beams.count = 0;
+    for (const m of [DEB.chunks, DEB.beams]) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
+  }
+  const dm4 = new THREE.Matrix4(), dq = new THREE.Quaternion(), de = new THREE.Euler(), dv = new THREE.Vector3(), ds = new THREE.Vector3(), dc = new THREE.Color();
+  function spill(b, n) {
+    const ca = Math.cos(b.rot), sa = Math.sin(b.rot);
+    for (let i = 0; i < n && DEB.nc < 22000; i++) {
+      // most of it inside the walls, the rest thrown out toward the street
+      const out = vr() < 0.35, u = (vr() - 0.5) * b.w * (out ? 1.6 : 0.9), v = (vr() - 0.5) * b.d * (out ? 1.9 : 0.9);
+      const x = b.x + u * ca - v * sa, z = b.z + u * sa + v * ca;
+      const r = Math.hypot(u / (b.w * 0.5 + 0.1), v / (b.d * 0.5 + 0.1));
+      const y = height(x, z) + Math.max(0, 1.4 * (1 - r)) * (b.type === 4 ? 1.3 : 0.8) + 0.1;
+      const k = 0.4 + Math.pow(vr(), 2) * 1.5;
+      de.set(vr() * 6.3, vr() * 6.3, vr() * 6.3); dq.setFromEuler(de); dv.set(x, y, z); ds.set(k, k * (0.6 + vr() * 0.7), k);
+      dm4.compose(dv, dq, ds); DEB.chunks.setMatrixAt(DEB.nc, dm4);
+      const t = 0.55 + vr() * 0.5, burnt = vr() < 0.25 ? 0.45 : 1;
+      dc.setRGB(t * burnt, t * 0.96 * burnt, t * 0.9 * burnt); DEB.chunks.setColorAt(DEB.nc, dc); DEB.nc++;
+    }
+    for (let i = 0; i < n / 6 && DEB.nb < 4000; i++) {
+      const u = (vr() - 0.5) * b.w, v = (vr() - 0.5) * b.d, x = b.x + u * ca - v * sa, z = b.z + u * sa + v * ca;
+      de.set((vr() - 0.5) * 0.8, vr() * 6.3, (vr() - 0.5) * 1.1); dq.setFromEuler(de); dv.set(x, height(x, z) + 0.6 + vr() * 1.2, z); ds.set(2 + vr() * 4, 1, 1);
+      dm4.compose(dv, dq, ds); DEB.beams.setMatrixAt(DEB.nb++, dm4);
+    }
+    DEB.chunks.count = DEB.nc; DEB.beams.count = DEB.nb;
+    DEB.chunks.instanceMatrix.needsUpdate = true; if (DEB.chunks.instanceColor) DEB.chunks.instanceColor.needsUpdate = true; DEB.beams.instanceMatrix.needsUpdate = true;
+  }
+  function ruinOverlay() {
+    // gutted houses: empty, blackened window holes with soot above, some blown out into ragged
+    // gaps, some bricked; four bays per tile so the pattern does not repeat every window
+    return canvasTex(512, 384, (g, w, h) => {
+      g.clearRect(0, 0, w, h);
+      const bays = [[0, 0, 'hole'], [256, 0, 'blown'], [0, 192, 'none'], [256, 192, 'hole']];
+      for (const [ox, oy, kind] of bays) {
+        if (kind === 'none') continue;
+        const grd = g.createLinearGradient(0, oy + 50, 0, oy - 10); grd.addColorStop(0, 'rgba(18,16,14,0.6)'); grd.addColorStop(1, 'rgba(18,16,14,0)');
+        g.fillStyle = grd; g.fillRect(ox + 76, oy, 60, 56);
+        g.fillStyle = 'rgba(12,11,10,1)';
+        if (kind === 'hole') g.fillRect(ox + 82, oy + 52, 46, 64);
+        else { g.beginPath(); g.moveTo(ox + 70, oy + 130); for (let i = 0; i <= 10; i++) g.lineTo(ox + 66 + i * 9 + (i % 2) * 6, oy + 40 + (i % 3) * 14); g.lineTo(ox + 160, oy + 135); g.closePath(); g.fill(); }
+      }
+    }, true);
+  }
+  // ---- craters: decals lying on the ground, the old ones from the map and new ones from shells ---
+  const CR = { im: null, n: 0 };
+  function craterTex() {
+    return canvasTex(128, 128, (g, w, h) => {
+      g.clearRect(0, 0, w, h);
+      const c = w / 2;
+      const rim = g.createRadialGradient(c, c, 0, c, c, c);
+      rim.addColorStop(0, 'rgba(38,32,24,0.95)'); rim.addColorStop(0.35, 'rgba(58,48,36,0.95)'); rim.addColorStop(0.62, 'rgba(104,88,66,0.9)');
+      rim.addColorStop(0.8, 'rgba(92,80,60,0.55)'); rim.addColorStop(1, 'rgba(80,70,52,0)');
+      g.fillStyle = rim; g.fillRect(0, 0, w, h);
+      // break the ring: the blast throws more earth one way than the other
+      g.globalCompositeOperation = 'destination-out';
+      for (let i = 0; i < 7; i++) { const a = vr() * 6.28, r = c * (0.75 + vr() * 0.3); g.beginPath(); g.arc(c + Math.cos(a) * r, c + Math.sin(a) * r, c * (0.12 + vr() * 0.18), 0, 7); g.fillStyle = 'rgba(0,0,0,0.6)'; g.fill(); }
+      g.globalCompositeOperation = 'source-over';
+      for (let i = 0; i < 160; i++) {   // thrown-out clods on the rim
+        const a = vr() * 6.28, r = c * (0.5 + vr() * 0.45), s2 = 1 + vr() * 3;
+        g.fillStyle = vr() < 0.5 ? 'rgba(60,50,38,0.9)' : 'rgba(128,112,86,0.8)';
+        g.fillRect(c + Math.cos(a) * r, c + Math.sin(a) * r, s2, s2);
+      }
+    }, false);
+  }
+  const up = new THREE.Vector3(0, 1, 0), cn = new THREE.Vector3(), cq2 = new THREE.Quaternion();
+  function crater(x, z, r) {
+    if (!CR.im || CR.n >= CR.im.instanceMatrix.count) return;
+    const e2 = 2;
+    cn.set(height(x - e2, z) - height(x + e2, z), 2 * e2, height(x, z - e2) - height(x, z + e2)).normalize();
+    dq.setFromUnitVectors(up, cn); cq2.setFromAxisAngle(up, vr() * 6.28); dq.multiply(cq2);
+    dv.set(x, height(x, z) + 0.12, z); ds.set(r * 2.4, 1, r * 2.4 * (0.85 + vr() * 0.3));
+    dm4.compose(dv, dq, ds); CR.im.setMatrixAt(CR.n, dm4); CR.im.setColorAt(CR.n, dc.setRGB(1, 1, 1)); CR.n++; CR.im.count = CR.n; CR.im.instanceMatrix.needsUpdate = true; if (CR.im.instanceColor) CR.im.instanceColor.needsUpdate = true;
+  }
+  function buildCraters(scene) {
+    const g = new THREE.PlaneGeometry(1, 1); g.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshStandardMaterial({ map: craterTex(), transparent: true, depthWrite: false, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+    CR.im = new THREE.InstancedMesh(g, mat, 3200); CR.im.count = 0; CR.im.receiveShadow = true; CR.im.frustumCulled = false; CR.im.renderOrder = 1;
+    scene.add(CR.im);
+    const C = M.craters || [];
+    for (let i = 0; i < C.length; i += 3) {
+      crater(C[i], C[i + 1], C[i + 2]);
+      // June craters have greened over; fresh ones from the last days are bare earth
+      const old = vr() < 0.6; CR.im.setColorAt(CR.n - 1, dc.setRGB(old ? 0.62 : 1, old ? 0.78 : 1, old ? 0.5 : 1));
+    }
+    if (CR.im.instanceColor) CR.im.instanceColor.needsUpdate = true;
+  }
+  // ---- trees shot to pieces: bare trunks with broken limbs ----------------------------------
+  function buildDeadTrees(scene) {
+    const list = []; for (let i = 0; i < TR.length; i += 4) if (TR[i + 3] === 4) list.push(i);
+    if (!list.length) return;
+    const parts = [paint(new THREE.CylinderGeometry(0.16, 0.34, 7, 6, 1, true).translate(0, 3.5, 0), 0.16, 0.14, 0.12)];
+    for (const [a, h, l, tilt] of [[0, 5.2, 2.6, 0.7], [2.1, 4.1, 2.0, 0.9], [4.0, 6.0, 1.6, 0.5]]) {
+      const br = new THREE.CylinderGeometry(0.05, 0.12, l, 5, 1, true); br.translate(0, l / 2, 0); br.rotateZ(tilt); br.rotateY(a); br.translate(0, h, 0);
+      parts.push(paint(br, 0.15, 0.13, 0.11));
+    }
+    const im = new THREE.InstancedMesh(merge(parts), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), list.length);
+    list.forEach((i, k) => {
+      de.set((vr() - 0.5) * 0.15, vr() * 6.3, (vr() - 0.5) * 0.15); dq.setFromEuler(de);
+      const sc = TR[i + 2] * (0.6 + vr() * 0.6); dv.set(TR[i], height(TR[i], TR[i + 1]) - 0.2, TR[i + 1]); ds.set(sc, sc * (0.5 + vr() * 0.7), sc);
+      dm4.compose(dv, dq, ds); im.setMatrixAt(k, dm4);
+    });
+    im.castShadow = true; im.receiveShadow = true; scene.add(im);
+  }
+
   // shellfire: a house hit often enough falls in; its walls become a heap of rubble, which still
   // gives cover but no longer hides a man standing behind it
   function damageBuildings(x, z, r, dmg) {
@@ -657,8 +769,9 @@ const World = (() => {
         for (let i = rg.start; i < rg.start + rg.count; i++) p.setY(i, b.y - 4);
         p.needsUpdate = true;
       }
+      spill(b, 34);
       if (rubbleN < 300) {
-        const m = new THREE.Matrix4().compose(new THREE.Vector3(b.x, b.y, b.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -b.rot, 0)), new THREE.Vector3(b.w * 0.55, 2.4, b.d * 0.62));
+        const m = new THREE.Matrix4().compose(new THREE.Vector3(b.x, b.y, b.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -b.rot, 0)), new THREE.Vector3(b.w * 0.6, 2.0, b.d * 0.65));
         rubbleIM.setMatrixAt(rubbleN++, m); rubbleIM.count = rubbleN; rubbleIM.instanceMatrix.needsUpdate = true;
       }
       for (let dz = -b.r - 4; dz <= b.r + 4; dz += CELL) for (let dx = -b.r - 4; dx <= b.r + 4; dx += CELL) { const k = cellOf(b.x + dx, b.z + dz); if (k >= 0 && occ[k] === 2) occ[k] = 1; }
@@ -802,6 +915,8 @@ const World = (() => {
     buildTrees(scene);
     buildBuildings(scene);
     buildPoles(scene);
+    buildCraters(scene);
+    buildDeadTrees(scene);
     return buildSky(scene, renderer);
   }
   function update(t) {
@@ -810,5 +925,5 @@ const World = (() => {
     if (scarDirty) { scarTex.needsUpdate = true; scarDirty = false; }
   }
   function setWet(w) { WET.value = w; }
-  return { setWet, M, SX, SY, height, inside, los, coverAt, scar, build, update, updateNear, updateLOD, merge, paint, lumpy, canvasTex, boxUV, cutHedges, damageBuildings };
+  return { setWet, crater, M, SX, SY, height, inside, los, coverAt, scar, build, update, updateNear, updateLOD, merge, paint, lumpy, canvasTex, boxUV, cutHedges, damageBuildings };
 })();

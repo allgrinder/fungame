@@ -409,7 +409,31 @@ for i, (x, z) in enumerate(river):
     for side in (-1, 1):
         px, pz = x - math.sin(ang) * (RIVER_W / 2 + 7) * side, z + math.cos(ang) * (RIVER_W / 2 + 7) * side
         if random.random() < 0.5 and not in_town(px, pz): trees.append((px, pz, random.uniform(0.9, 1.2), 2))
-print('hedges', len(hedges), 'trees', len(trees), 'buildings', len(buildings), file=sys.stderr)
+# trees shredded by shellfire around the town and along the front
+for i, (x, z, sc, kind) in enumerate(trees):
+    dtc = math.hypot(x - town_c[0], z - town_c[1])
+    if (dtc < 650 and random.random() < 0.55) or (dtc < 1100 and random.random() < 0.15):
+        trees[i] = (x, z, sc, 4)
+# craters: the June bombing of Saint-Lô, and the artillery along the front north of it
+craters = []
+for _ in range(420):
+    a = random.uniform(0, 6.28); r = random.uniform(120, 900) * random.uniform(0.6, 1.0)
+    x, z = town_c[0] + math.cos(a) * r, town_c[1] + math.sin(a) * r * 0.8
+    if abs(x) < SX / 2 - 20 and abs(z) < SY / 2 - 20 and rivd(x, z) > RIVER_W: craters.append((round(x, 1), round(z, 1), round(random.uniform(3.5, 8.5), 1)))
+front = [e for e in edges if (e['a'], e['b']) in (('sgm', 'h122'), ('h122', 'madeleine'), ('sgm', 'stlo'), ('rampan', 'bridge'), ('h122', 'mesnil'), ('sgm', 'rampan'))]
+for e in front:
+    for _ in range(140):
+        px, pz = random.choice(e['path'])
+        x, z = px + random.gauss(0, 120), pz + random.gauss(0, 120)
+        if abs(x) < SX / 2 - 20 and abs(z) < SY / 2 - 20 and rivd(x, z) > RIVER_W: craters.append((round(x, 1), round(z, 1), round(random.uniform(1.8, 4.5), 1)))
+# burnt-out vehicles left along the roads by earlier fighting
+wrecks = []
+for e, frac, kind in [(e, f, k) for e in front for f, k in [(0.35, random.randint(0, 3)), (0.7, random.randint(0, 3))]]:
+    i = int(len(e['path']) * frac); (x0, z0), (x1, z1) = e['path'][i], e['path'][min(i + 1, len(e['path']) - 1)]
+    ang = math.atan2(z1 - z0, x1 - x0) + random.uniform(-0.6, 0.6)
+    off = random.choice((-1, 1)) * random.uniform(7, 12)
+    wrecks.append([round(x0 - math.sin(ang) * off, 1), round(z0 + math.cos(ang) * off, 1), round(ang, 2), kind])
+print('hedges', len(hedges), 'trees', len(trees), 'buildings', len(buildings), 'craters', len(craters), file=sys.stderr)
 
 # ---------------------------------------------------------------- textures: colour + mask at 2048
 T = 2048
@@ -456,10 +480,22 @@ for x, z in gates:
     px, pz = w2t(x, z); dr.ellipse([px - 3, pz - 3, px + 3, pz + 3], fill=(104, 96, 66))
 # town ground
 tx, tz = w2t(*town_c); rr = 470 / SX * T
+def blob(cx, cz, r, n=9, jag=0.45):
+    pts = []
+    a0 = random.uniform(0, 6.28)
+    for k in range(n):
+        a = a0 + k / n * 6.283; rr = r * random.uniform(1 - jag, 1 + jag * 0.6)
+        pts.append(w2t(cx + math.cos(a) * rr, cz + math.sin(a) * rr))
+    return pts
 for b in buildings:
-    if math.hypot(b[0] - town_c[0], b[1] - town_c[1]) < 480:
-        px, pz = w2t(b[0], b[1]); r = (max(b[3], b[4]) * 0.9 + 6) / SX * T
-        dr.ellipse([px - r, pz - r, px + r, pz + r], fill=(88, 82, 74)); dm.ellipse([px - r, pz - r, px + r, pz + r], fill=(0, 0, 170))
+    if b[6] in (3, 4) or math.hypot(b[0] - town_c[0], b[1] - town_c[1]) < 480:
+        ruined = b[6] in (3, 4)
+        size = max(b[3], b[4])
+        for _ in range(3 if ruined else 1):
+            ox, oz = random.uniform(-0.3, 0.3) * size, random.uniform(-0.3, 0.3) * size
+            tone = random.randint(-10, 10)
+            dr.polygon(blob(b[0] + ox, b[1] + oz, size * (0.75 if ruined else 0.55) + random.uniform(2, 6)), fill=(92 + tone, 88 + tone, 82 + tone) if ruined else (90, 86, 76))
+            if ruined: dm.polygon(blob(b[0] + ox, b[1] + oz, size * 0.75 + 3), fill=(0, 0, 235))
 # river banks
 for k in range(len(river) - 1):
     a = w2t(*river[k]); b = w2t(*river[k + 1])
@@ -480,6 +516,17 @@ for rd in roads:
 for b in buildings:
     px, pz = w2t(b[0], b[1]); r = max(b[3], b[4]) / SX * T
     dr.ellipse([px - r, pz - r, px + r, pz + r], fill=(96, 90, 78))
+# Saint-Lô's streets half-buried in fallen masonry, with dark scorch where houses burned
+for rd in roads:
+    for (x, z) in resample(rd['pts'], 7):
+        dtc = math.hypot(x - town_c[0], z - town_c[1])
+        if dtc > 430 or random.random() < dtc / 600: continue
+        side = random.choice((-1, 1)); x2, z2 = x + random.uniform(-4, 4), z + random.uniform(-4, 4)
+        dr.polygon(blob(x2, z2, random.uniform(2.5, 6.5), 7, 0.55), fill=(96 + random.randint(-12, 8), 92 + random.randint(-12, 8), 86 + random.randint(-12, 8)))
+        dm.polygon(blob(x2, z2, random.uniform(2.5, 5.5), 7, 0.55), fill=(0, 0, 220))
+for b in buildings:
+    if b[6] == 3 and random.random() < 0.5:
+        dr.polygon(blob(b[0], b[1], max(b[3], b[4]) * 0.45, 8, 0.5), fill=(52, 48, 44))
 col = col.filter(ImageFilter.GaussianBlur(0.7))
 # large-scale noise for variety
 nz = ndimage.zoom(np.random.rand(64, 64), T / 64, order=3)[:T, :T]
@@ -522,7 +569,7 @@ data = dict(
     river=[[round(x, 1), round(z, 1), round(float(l), 2)] for (x, z), l in zip(river, lv)], riverW=RIVER_W,
     roads=[dict(kind=r['kind'], pts=[[round(x, 1), round(z, 1)] for x, z in r['pts']]) for r in roads],
     nodes=NODES, edges=edges, cover=cover, bridges=bridges,
-    buildings=buildings,
+    buildings=buildings, craters=[v for c in craters for v in c], wrecks=wrecks,
     hedges=[v for h in hedges for v in (round(h[0], 1), round(h[1], 1), round(h[2], 2))],
     trees=[v for t in trees for v in (round(t[0], 1), round(t[1], 1), round(t[2], 2), t[3])],
     source='Höhen: AWS Terrain Tiles (Terrarium, EU-DEM/SRTM). Straßen, Felder und Orte: nachgebildet nach der Lage 1944, nicht aus OpenStreetMap.',
@@ -531,9 +578,9 @@ with open(OUT + 'map-data.js', 'w') as f:
     f.write('// PROTOTYPE - NOT FOR PRODUCTION\n// Generated by data/tools/build_map.py\n// Date: 2026-11-25\nwindow.MAPDATA = ' + json.dumps(data, separators=(',', ':')) + ';\n')
 tex = dict(color=data_uri(col, 'jpeg', 90), mask=data_uri(mask, 'png'))
 TEXDIR = ROOT + 'data/raw/tex/'
-for name, key in [('sparse_grass', 'grass'), ('brown_mud_leaves_01', 'dirt'), ('gravel_road', 'gravel'), ('burned_ground_01', 'rubble')]:
-    tex[key + '_d'] = data_uri(Image.open(TEXDIR + name + '_Diffuse.jpg').resize((512, 512), Image.LANCZOS), 'jpeg', 85)
-    tex[key + '_n'] = data_uri(Image.open(TEXDIR + name + '_nor_gl.jpg').resize((512, 512), Image.LANCZOS), 'jpeg', 90)
+for name, key, d in [('sparse_grass', 'grass', TEXDIR), ('brown_mud_leaves_01', 'dirt', TEXDIR), ('gravel_road', 'gravel', TEXDIR), ('rubble', 'rubble', ROOT + 'data/raw/tex3/'), ('broken_wall', 'ruinwall', ROOT + 'data/raw/tex3/')]:
+    tex[key + '_d'] = data_uri(Image.open(d + name + '_Diffuse.jpg').resize((512, 512), Image.LANCZOS), 'jpeg', 85)
+    tex[key + '_n'] = data_uri(Image.open(d + name + '_nor_gl.jpg').resize((512, 512), Image.LANCZOS), 'jpeg', 90)
 with open(OUT + 'textures.js', 'w') as f:
     f.write('// PROTOTYPE - NOT FOR PRODUCTION\n// Ground textures: Poly Haven (CC0), downscaled; colour map generated\n// Date: 2026-11-25\nwindow.TEX = ' + json.dumps(tex) + ';\n')
 col.resize((1024, 1024)).save(ROOT + 'data/raw/color_preview.png')

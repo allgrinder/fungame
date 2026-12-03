@@ -166,7 +166,7 @@ const FX = (() => {
     for (let i = 0; i < (big ? 24 : 10); i++) { const a = fRand() * 6.28; fire.add({ x, y: y + 1, z, vx: Math.cos(a) * (6 + fRand() * 14), vy: 10 + fRand() * 18, vz: Math.sin(a) * (6 + fRand() * 14), drag: 0.3, grav: 30, age: 0, life: 1.6, s0: 0.6, s1: 0.5, c0: [0.25, 0.18, 0.1], a: 0.0 }); }
     for (let i = 0; i < (big ? 18 : 8); i++) { const a = fRand() * 6.28; smoke.add({ x, y: y + 1, z, vx: Math.cos(a) * (6 + fRand() * 14), vy: 10 + fRand() * 18, vz: Math.sin(a) * (6 + fRand() * 14), drag: 0.2, grav: 30, age: 0, life: 1.8, s0: 0.7, s1: 0.6, c0: [0.16, 0.13, 0.1], a: 1, fexp: 6 }); }
     flash(p, big ? 900 : 400, big ? 160 : 100, 0.18);
-    World.scar(x, z, big ? 9 : 5.5, 1);
+    World.scar(x, z, big ? 7 : 4, 0.7); World.crater(x, z, big ? 3.6 : 2.2);
   }
   function smokeScreen(x, z) {
     const y = World.height(x, z);

@@ -295,11 +295,22 @@ const Units = (() => {
     for (const t of trucks) if (t.done) scene.remove(t.m);
     for (let i = trucks.length - 1; i >= 0; i--) if (trucks[i].done) trucks.splice(i, 1);
   }
+  // burnt-out vehicles from the earlier fighting, left in the ditches along the roads
+  function staticWrecks(list) {
+    for (const [x, z, a, kind] of list || []) {
+      const obj = kind === 0 ? Models.sherman().group : kind === 1 ? Models.panzer4().group : Models.truck(kind === 2 ? 'us' : 'de');
+      obj.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); o.material.color = new THREE.Color(0.2, 0.18, 0.16); o.material.roughness = 1; } });
+      obj.position.set(x, World.height(x, z) - 0.3, z); obj.rotation.set((vr() - 0.5) * 0.15, -a, (vr() - 0.5) * 0.2);
+      obj.scale.setScalar(1.3);
+      scene.add(obj);
+      if (vr() < 0.4) FX.city(x, z, 0.25);
+    }
+  }
   function clear() {
     for (const t of trucks) scene.remove(t.m); trucks.length = 0;
     for (const tk of tanks.values()) scene.remove(tk.group);
     for (const tk of wrecks) scene.remove(tk.group);
     tanks.clear(); wrecks = [];
   }
-  return { init, sync, events, setScale, clear, trucksUpdate, flagsUpdate, get trucks() { return trucks; }, get scale() { return scale; } };
+  return { init, sync, events, setScale, clear, staticWrecks, trucksUpdate, flagsUpdate, get trucks() { return trucks; }, get scale() { return scale; } };
 })();

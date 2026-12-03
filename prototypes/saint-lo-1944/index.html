@@ -164,6 +164,7 @@ scene.background = null;
 })();
 FX.init(scene, camera, renderer);
 Units.init(scene);
+Units.staticWrecks(World.M.wrecks);
 HUD.initMini();
 // Saint-Lô still burned in July: smoke from the ruins
 for (const b of World.M.buildings) if (b[6] === 4 && (b[0] * 13 + b[1] * 7) % 5 < 1) FX.city(b[0], b[1], 0.5);
