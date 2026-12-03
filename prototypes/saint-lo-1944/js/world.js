@@ -311,28 +311,33 @@ const World = (() => {
       g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
       g.computeVertexNormals();
       const m = new THREE.Mesh(g, mat); m.castShadow = true; m.receiveShadow = true;
+      g.computeBoundingSphere(); hedgeChunks.push({ mesh: m, center: g.boundingSphere.center, radius: g.boundingSphere.radius });
       scene.add(m);
     }
   }
+  const hedgeChunks = [];
 
-  function treeGeometry() {
-    // canopy: three overlapping lumpy blobs; trunk: a tapered cylinder
+  function treeGeometry(hi) {
+    // canopy: overlapping lumpy blobs; trunk: a tapered cylinder. The far version has fewer,
+    // coarser blobs: from more than a few hundred metres the eye cannot tell them apart
     const parts = [];
-    const blobs = [[0, 7.2, 0, 3.6], [1.9, 6.1, 0.8, 2.7], [-1.6, 6.4, -1.0, 2.9], [0.4, 8.9, -0.4, 2.4]];
+    const blobs = hi ? [[0, 7.2, 0, 3.6], [1.9, 6.1, 0.8, 2.7], [-1.6, 6.4, -1.0, 2.9], [0.4, 8.9, -0.4, 2.4]]
+                     : [[0, 7.4, 0, 4.0], [1.6, 6.2, 0.7, 3.0], [-1.4, 6.5, -0.9, 3.1]];
     blobs.forEach(([x, y, z, r], i) => {
-      const g = lumpy(new THREE.IcosahedronGeometry(r, 1), 0.22, i * 2.3);
+      const g = lumpy(new THREE.IcosahedronGeometry(r, hi ? 1 : 0), 0.22, i * 2.3);
       // radial normals: a canopy reads as a soft mass of leaves, not as facets
       const P = g.attributes.position, Nn = g.attributes.normal;
       for (let k = 0; k < P.count; k++) { const nx = P.getX(k), ny = P.getY(k) + r * 0.25, nz = P.getZ(k), l = Math.hypot(nx, ny, nz) || 1; Nn.setXYZ(k, nx / l, ny / l, nz / l); }
       g.translate(x, y, z); parts.push(paint(g, 0.12, 0.18, 0.065, 0.35, vr));
     });
-    const t = new THREE.CylinderGeometry(0.22, 0.42, 5.4, 6, 1, true); t.translate(0, 2.7, 0);
+    const t = new THREE.CylinderGeometry(0.22, 0.42, 5.4, hi ? 6 : 3, 1, true); t.translate(0, 2.7, 0);
     parts.push(paint(t, 0.24, 0.2, 0.16, 0.1, vr));
     return merge(parts);
   }
 
+  const lodChunks = [];   // { cx, cz, hi, lo, hedge }
   function buildTrees(scene) {
-    const geo = treeGeometry();
+    const geo = treeGeometry(true), geoLo = treeGeometry(false);
     const mat = foliageMaterial();
     const per = Array.from({ length: CH * CH }, () => []);
     for (let i = 0; i < TR.length; i += 4) per[chunkOf(TR[i], TR[i + 1])].push(i);
@@ -358,6 +363,25 @@ const World = (() => {
       im.castShadow = true; im.receiveShadow = true;
       im.computeBoundingSphere();
       scene.add(im);
+      const lo = new THREE.InstancedMesh(geoLo, mat, list.length);
+      lo.instanceMatrix = im.instanceMatrix; lo.instanceColor = im.instanceColor;
+      lo.castShadow = true; lo.receiveShadow = true; lo.computeBoundingSphere(); lo.visible = false;
+      scene.add(lo);
+      const c = im.boundingSphere.center;
+      lodChunks.push({ cx: c.x, cz: c.z, r: im.boundingSphere.radius, hi: im, lo });
+    }
+  }
+  // level of detail: full trees only around the point the camera looks at; shadows only nearby
+  function updateLOD(tx, tz, dist) {
+    for (const ch of lodChunks) {
+      const d = Math.max(0, Math.hypot(ch.cx - tx, ch.cz - tz) - ch.r * 0.7);
+      const near = dist < 900 && d < 380;
+      ch.hi.visible = near; ch.lo.visible = !near;
+      ch.lo.castShadow = d < Math.max(400, dist * 0.8);
+    }
+    for (const h of hedgeChunks) {
+      const d = Math.max(0, Math.hypot(h.center.x - tx, h.center.z - tz) - h.radius * 0.7);
+      h.mesh.castShadow = d < Math.max(400, dist * 0.8);
     }
   }
 
@@ -526,7 +550,7 @@ const World = (() => {
     const sun = new THREE.DirectionalLight(0xffe2b8, 3.1);
     sun.position.set(-1400, 1500, -900);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(4096, 4096);
+    sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.6;
     const sc = sun.shadow.camera; sc.near = 10; sc.far = 6000;
     scene.add(sun); scene.add(sun.target);
@@ -563,7 +587,7 @@ const World = (() => {
     const P = bg.attributes.position, Nn = bg.attributes.normal;
     for (let k = 0; k < P.count; k++) { const x = P.getX(k), y = P.getY(k) + 0.3, z = P.getZ(k), l = Math.hypot(x, y, z) || 1; Nn.setXYZ(k, x / l, y / l, z / l); }
     paint(bg, 0.06, 0.095, 0.032, 0.45, vr);
-    near.blobs = new THREE.InstancedMesh(bg, foliageMaterial(), 7000);
+    near.blobs = new THREE.InstancedMesh(bg, foliageMaterial(), 4200);
     near.blobs.castShadow = true; near.blobs.receiveShadow = true; near.blobs.frustumCulled = false; near.blobs.count = 0;
     scene.add(near.blobs);
     // a grass tuft: a few tapered blades leaning outward, darker at the root
@@ -587,10 +611,10 @@ const World = (() => {
   const m4n = new THREE.Matrix4(), qn = new THREE.Quaternion(), en = new THREE.Euler(), sn = new THREE.Vector3(), pn = new THREE.Vector3();
   function updateNear(tx, tz, dist) {
     if (!near.blobs) return;
-    near.blobs.visible = dist < 700; near.grass.visible = dist < 160;
+    near.blobs.visible = dist < 500; near.grass.visible = dist < 160;
     if (near.blobs.visible && Math.hypot(tx - near.bx, tz - near.bz) > 60) {
-      near.bx = tx; near.bz = tz; let n = 0; const R = 300;
-      for (let i = 0; i < HG.length && n < 6998; i += 3) {
+      near.bx = tx; near.bz = tz; let n = 0; const R = 220;
+      for (let i = 0; i < HG.length && n < 4198; i += 3) {
         const x = HG[i], z = HG[i + 1]; if (Math.abs(x - tx) > R || Math.abs(z - tz) > R) continue;
         const a = HG[i + 2], ca = Math.cos(a), sa = Math.sin(a);
         for (const t of [-2.3, 1.9]) {
@@ -634,5 +658,5 @@ const World = (() => {
     if (riverMat) riverMat.userData.time.value = t;
     if (scarDirty) { scarTex.needsUpdate = true; scarDirty = false; }
   }
-  return { M, SX, SY, height, inside, los, coverAt, scar, build, update, updateNear, merge, paint, lumpy, canvasTex, boxUV };
+  return { M, SX, SY, height, inside, los, coverAt, scar, build, update, updateNear, updateLOD, merge, paint, lumpy, canvasTex, boxUV };
 })();

@@ -97,7 +97,7 @@ function fit() {
   canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
   canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
   ctx.setTransform(r, 0, 0, r, 0, 0);
-  renderer.setPixelRatio(CHEAP ? 0.5 : Math.min(r, 2));
+  renderer.setPixelRatio(CHEAP ? 0.5 : Math.min(r, 1.25));
   renderer.setSize(W, H);
   camera.aspect = W / H; camera.updateProjectionMatrix();
   if (composer) { composer.setSize(W, H); }
@@ -160,7 +160,7 @@ HUD.initMini();
 for (const b of World.M.buildings) if (b[6] === 4 && (b[0] * 13 + b[1] * 7) % 5 < 1) FX.city(b[0], b[1], 0.5);
 
 // ---- post-processing: ambient occlusion, bloom on fire, a 1944 film grade -----------------
-let composer = null, quality = CHEAP ? 0 : 2;
+let composer = null, quality = CHEAP ? 0 : 2;   // 0 low · 1 medium · 2 high · 3 very high (ambient occlusion)
 const GradeShader = {
   uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uAmt: { value: 1 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
@@ -191,10 +191,11 @@ addEventListener('resize', fit); fit();
 function setQuality(q) {
   quality = q;
   renderer.shadowMap.enabled = q > 0 && !CHEAP; sun.castShadow = q > 0;
-  if (gtao) gtao.enabled = q > 1;
+  if (gtao) gtao.enabled = q > 2;
   if (bloom) bloom.enabled = q > 0;
-  sun.shadow.mapSize.set(q > 1 ? 4096 : 2048, q > 1 ? 4096 : 2048); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+  sun.shadow.mapSize.set(q > 2 ? 4096 : 2048, q > 2 ? 4096 : 2048); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
 }
+setQuality(quality);
 
 // ---- camera: an RTS view that tilts down to eye level as you zoom in -----------------------
 const cam = { tx: 300, tz: -1700, dist: 1100, yaw: -Math.PI / 2, ty: 0 };
@@ -373,7 +374,7 @@ const scenes = {
       if (pressed('Digit1')) act('s1'); if (pressed('Digit2')) act('s2'); if (pressed('Digit3')) act('s3'); if (pressed('Digit4')) act('s4');
       if (pressed('Digit5')) act('rifle'); if (pressed('Digit6')) act('mg'); if (pressed('Digit7')) act('tank');
       if (pressed('KeyF')) act('arty'); if (pressed('KeyN')) act('smoke'); if (pressed('KeyR')) act('ret');
-      if (pressed('KeyG')) { setQuality((quality + 2) % 3); Sim.say('us', `Grafik: ${['niedrig', 'mittel', 'hoch'][quality]}`); }
+      if (pressed('KeyG')) { setQuality((quality + 1) % 4); Sim.say('us', `Grafik: ${['niedrig', 'mittel', 'hoch', 'sehr hoch'][quality]}`); }
       if (pressed('Tab')) {
         const own = state.nodes.filter(n => n.owner === 'us').sort((a, b) => b.z - a.z); const i = own.findIndex(n => n.id === ui.sel);
         const n = own[(i + 1) % own.length]; if (n) { ui.sel = n.id; camTarget = { tx: n.x, tz: n.z + 150, dist: Math.min(cam.dist, 900) }; }
@@ -524,7 +525,7 @@ function drawFrame() {
   if (state) { Units.sync(state, now); Units.events(state, { x: cam.tx, z: cam.tz }); }
   const live = scene_ === 'play' || scene_ === 'title' || scene_ === 'figures';
   FX.update(live ? dt * (scene_ === 'play' ? tune.time_scale : 1) : 0, camera, H * renderer.getPixelRatio());
-  World.update(now); World.updateNear(cam.tx, cam.tz, cam.dist); skyMat.uniforms.uTime.value = now;
+  World.update(now); World.updateNear(cam.tx, cam.tz, cam.dist); World.updateLOD(cam.tx, cam.tz, cam.dist); skyMat.uniforms.uTime.value = now;
   if (figures) figures.group.visible = scene_ === 'figures';
   if (composer && quality > 0) { grade.uniforms.uTime.value = now; composer.render(dt); } else renderer.render(scene, camera);
   bar.style.display = scene_ === 'play' || scene_ === 'pause' ? 'flex' : 'none';
