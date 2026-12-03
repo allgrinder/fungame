@@ -283,43 +283,46 @@ const World = (() => {
   }
 
   function buildHedges(scene) {
-    // each hedge piece: an earth bank with a lumpy bush ridge on top, 8.4 m long, merged per chunk
+    // each hedge piece: an earth bank with a lumpy bush ridge on top, 8.6 m long, merged per chunk;
+    // a coarse version with half the faces stands in for chunks away from the view
     const per = Array.from({ length: CH * CH }, () => []);
     for (let i = 0; i < HG.length; i += 3) per[chunkOf(HG[i], HG[i + 1])].push(i);
     const mat = foliageMaterial();
     // profile across the hedge (x across, y up), bank then bush
-    const prof = [[-2.0, -0.6, 0], [-1.7, 0.6, 0], [-2.1, 1.3, 1], [-1.9, 3.0, 1], [-1.1, 4.4, 1], [0.2, 4.9, 1], [1.3, 4.3, 1], [2.0, 2.9, 1], [2.1, 1.2, 1], [1.7, 0.6, 0], [2.0, -0.6, 0]];
+    const profHi = [[-2.0, -0.6, 0], [-1.7, 0.6, 0], [-2.1, 1.3, 1], [-1.9, 3.0, 1], [-1.1, 4.4, 1], [0.2, 4.9, 1], [1.3, 4.3, 1], [2.0, 2.9, 1], [2.1, 1.2, 1], [1.7, 0.6, 0], [2.0, -0.6, 0]];
+    const profLo = [[-2.0, -0.6, 0], [-2.0, 1.6, 1], [-0.9, 4.4, 1], [1.1, 4.3, 1], [2.0, 1.6, 1], [2.0, -0.6, 0]];
     const bankC = [0.2, 0.19, 0.12], bushC = [0.085, 0.13, 0.045];
     for (let c = 0; c < per.length; c++) {
       const list = per[c]; if (!list.length) continue;
-      const P = [], C = [];
-      for (const i of list) {
-        const x = HG[i], z = HG[i + 1], a = HG[i + 2], ca = Math.cos(a), sa = Math.sin(a);
-        const nx = -sa, nz = ca, L = 4.3;
-        const k1 = 0.75 + vr() * 0.55, k2 = 0.75 + vr() * 0.55, wide = 0.85 + vr() * 0.35;
-        const ring = (t, k) => prof.map(([px, py, bush]) => {
-          const yy = py < 0 ? py : (bush ? 1.0 + (py - 1.0) * k : py);
-          const wx = x + ca * t + nx * px * wide, wz = z + sa * t + nz * px * wide;
-          return [wx, height(wx, wz) + yy, wz, bush];
-        });
-        const r0 = ring(-L, k1), r1 = ring(L, k2);
-        const tint = 0.8 + vr() * 0.4, olive = vr();
-        for (let j = 0; j < prof.length - 1; j++) {
-          const q = [r0[j], r1[j], r1[j + 1], r0[j], r1[j + 1], r0[j + 1]];
-          for (const v of q) {
-            P.push(v[0], v[1], v[2]);
-            const b = v[3] ? bushC : bankC;
-            C.push(b[0] * tint * (1 + olive * 0.25), b[1] * tint, b[2] * tint * (1 - olive * 0.2));
+      const pieces = list.map(i => ({ i, k1: 0.75 + vr() * 0.55, k2: 0.75 + vr() * 0.55, wide: 0.85 + vr() * 0.35, tint: 0.8 + vr() * 0.4, olive: vr() }));
+      const make = prof => {
+        const P = [], C = [];
+        for (const pc of pieces) {
+          const i = pc.i, x = HG[i], z = HG[i + 1], a = HG[i + 2], ca = Math.cos(a), sa = Math.sin(a);
+          const nx = -sa, nz = ca, L = 4.3;
+          const ring = (t, k) => prof.map(([px, py, bush]) => {
+            const yy = py < 0 ? py : (bush ? 1.0 + (py - 1.0) * k : py);
+            const wx = x + ca * t + nx * px * pc.wide, wz = z + sa * t + nz * px * pc.wide;
+            return [wx, height(wx, wz) + yy, wz, bush];
+          });
+          const r0 = ring(-L, pc.k1), r1 = ring(L, pc.k2);
+          for (let j = 0; j < prof.length - 1; j++) {
+            for (const v of [r0[j], r1[j], r1[j + 1], r0[j], r1[j + 1], r0[j + 1]]) {
+              P.push(v[0], v[1], v[2]);
+              const b = v[3] ? bushC : bankC;
+              C.push(b[0] * pc.tint * (1 + pc.olive * 0.25), b[1] * pc.tint, b[2] * pc.tint * (1 - pc.olive * 0.2));
+            }
           }
         }
-      }
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
-      g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
-      g.computeVertexNormals();
-      const m = new THREE.Mesh(g, mat); m.castShadow = true; m.receiveShadow = true;
-      g.computeBoundingSphere(); hedgeChunks.push({ mesh: m, center: g.boundingSphere.center, radius: g.boundingSphere.radius });
-      scene.add(m);
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+        g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+        g.computeVertexNormals(); g.computeBoundingSphere();
+        const m = new THREE.Mesh(g, mat); m.castShadow = true; m.receiveShadow = true; scene.add(m);
+        return m;
+      };
+      const hi = make(profHi), lo = make(profLo); lo.visible = false;
+      hedgeChunks.push({ mesh: hi, lo, center: hi.geometry.boundingSphere.center, radius: hi.geometry.boundingSphere.radius });
     }
   }
   const hedgeChunks = [];
@@ -388,7 +391,9 @@ const World = (() => {
     }
     for (const h of hedgeChunks) {
       const d = Math.max(0, Math.hypot(h.center.x - tx, h.center.z - tz) - h.radius * 0.7);
-      h.mesh.castShadow = d < Math.max(400, dist * 0.8);
+      const near = d < Math.max(450, dist * 0.6);
+      h.mesh.visible = near; h.lo.visible = !near;
+      h.mesh.castShadow = near; h.lo.castShadow = d < Math.max(400, dist * 0.8);
     }
   }
 

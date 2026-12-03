@@ -174,10 +174,56 @@ const Units = (() => {
     }
     S.fx.length = 0;
   }
+  // supply lorries driving from each HQ to the nodes it still reaches: the supply line made visible
+  const trucks = []; let truckT = 0;
+  function trucksUpdate(S, dt) {
+    truckT -= dt;
+    if (truckT <= 0 && trucks.length < 14) {
+      truckT = 5 + vr() * 4;
+      for (const side of ['us', 'de']) {
+        const hq = side === 'us' ? 'us_hq' : 'stlo';
+        const targets = S.nodes.filter(n => n.owner === side && n.connected && n.id !== hq);
+        if (!targets.length || vr() < 0.35) continue;
+        const goal = targets[(vr() * targets.length) | 0];
+        const hops = Sim.route(hq, goal.id, side); if (!hops) continue;
+        const pts = [];
+        for (let i = 0; i + 1 < hops.length; i++) {
+          const e = World.M.edges.find(e => (e.a === hops[i] && e.b === hops[i + 1]) || (e.b === hops[i] && e.a === hops[i + 1]));
+          const path = e.a === hops[i] ? e.path : e.path.slice().reverse();
+          for (const q of path) pts.push(q);
+        }
+        const m = Models.truck(side); scene.add(m);
+        trucks.push({ m, pts, i: 0, f: 0, side, goal: goal.id, back: false });
+      }
+    }
+    for (const t of trucks) {
+      // a lorry turns back when its destination is cut off or lost
+      const g = Sim.nodeById(t.goal);
+      if (!t.back && (g.owner !== t.side || !g.connected)) { t.back = true; t.pts = t.pts.slice(0, t.i + 1).reverse(); t.i = 0; t.f = 0; }
+      let step = 16 * dt;
+      while (step > 0 && t.i + 1 < t.pts.length) {
+        const a = t.pts[t.i], b = t.pts[t.i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        const left = (1 - t.f) * L;
+        if (step < left) { t.f += step / L; step = 0; } else { step -= left; t.i++; t.f = 0; }
+      }
+      if (t.i + 1 >= t.pts.length) { t.done = true; continue; }
+      const a = t.pts[t.i], b = t.pts[t.i + 1];
+      const x = a[0] + (b[0] - a[0]) * t.f, z = a[1] + (b[1] - a[1]) * t.f, h = Math.atan2(b[1] - a[1], b[0] - a[0]);
+      // keep to the right of the road
+      const ox = -Math.sin(h) * 2.2, oz = Math.cos(h) * 2.2;
+      t.m.position.set(x + ox, World.height(x + ox, z + oz) + 0.05, z + oz); t.m.rotation.set(0, -h, 0); t.m.scale.setScalar(scale);
+      if (vr() < 0.15) FX.dust(x - Math.cos(h) * 4, z - Math.sin(h) * 4, 0.12);
+      // the enemy shoots up lorries that drive into a fight
+      for (const q of S.squads) if (q.side !== t.side && Math.hypot(q.x - x, q.z - z) < 120) { t.done = true; FX.brewup(x, z); break; }
+    }
+    for (const t of trucks) if (t.done) scene.remove(t.m);
+    for (let i = trucks.length - 1; i >= 0; i--) if (trucks[i].done) trucks.splice(i, 1);
+  }
   function clear() {
+    for (const t of trucks) scene.remove(t.m); trucks.length = 0;
     for (const tk of tanks.values()) scene.remove(tk.group);
     for (const tk of wrecks) scene.remove(tk.group);
     tanks.clear(); wrecks = [];
   }
-  return { init, sync, events, setScale, clear, get scale() { return scale; } };
+  return { init, sync, events, setScale, clear, trucksUpdate, get trucks() { return trucks; }, get scale() { return scale; } };
 })();

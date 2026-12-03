@@ -199,5 +199,18 @@ const Models = (() => {
     g.castShadow = true;
     return g;
   }
-  return { soldier, mg, sherman, panzer4, p47 };
+  // supply lorries: the GMC "Deuce and a half" and the Opel Blitz, canvas over the bed
+  function truck(side) {
+    const body = side === 'us' ? [0.33, 0.33, 0.21] : [0.36, 0.38, 0.34], canvas = side === 'us' ? [0.42, 0.4, 0.28] : [0.4, 0.4, 0.36], dk = [0.1, 0.1, 0.09], p = [];
+    p.push(box(6.6, 0.35, 2.2, 0, 0.75, 0, dk));                         // chassis
+    p.push(box(1.7, 1.3, 2.1, 2.0, 1.55, 0, body));                     // cab
+    p.push(box(1.1, 0.9, 1.9, 3.2, 1.3, 0, body));                      // bonnet
+    p.push(box(3.6, 0.6, 2.25, -1.25, 1.25, 0, body));                  // bed
+    const tarp = new THREE.CylinderGeometry(1.15, 1.15, 3.6, 10, 1, false, 0, Math.PI); tarp.rotateZ(Math.PI / 2); tarp.rotateX(Math.PI / 2); tarp.rotateY(Math.PI / 2); tarp.translate(-1.25, 1.55, 0);
+    p.push(paint(tarp, ...lin(canvas)));
+    for (const x of [2.5, -0.6, -2.0]) for (const sd of [-1, 1]) p.push(cyl(0.48, 0.48, 0.35, 10, x, 0.48, sd * 1.0, dk, Math.PI / 2));
+    const m = new THREE.Mesh(merge(p), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }));
+    m.castShadow = true; return m;
+  }
+  return { soldier, mg, sherman, panzer4, p47, truck };
 })();
