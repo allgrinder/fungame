@@ -341,6 +341,10 @@ function reset() {
   ui.sel = null; ui.mode = null; hintI = 0;
 }
 let flyT = 0;
+// difficulty: how much the German side gets, and how soon it strikes back
+const DIFF = [{ name: 'Leicht', sup: 0.6, first: 120, ratio: 1.4 }, { name: 'Normal', sup: 0.85, first: 60, ratio: 1.05 }, { name: 'Schwer', sup: 1.1, first: 35, ratio: 0.85 }];
+let difficulty = 1;
+function applyDifficulty() { const d = DIFF[difficulty]; CONFIG.ai_supply_mult.value = d.sup; CONFIG.ai_first_attack.value = d.first; CONFIG.ai_attack_ratio.value = d.ratio; }
 const scenes = {
   figures: {
     enter() { buildFigures(); },
@@ -353,6 +357,7 @@ const scenes = {
   title: {
     update(dt) {
       flyT += dt;
+      for (const [k, i] of [['Digit1', 0], ['Digit2', 1], ['Digit3', 2]]) if (pressed(k)) { difficulty = i; applyDifficulty(); tone(600 + i * 120); }
       if (pressed('Enter') || pressed('Space') || clicks.length) { clicks.length = 0; reset(); scene_ = 'play'; cam.tx = 380; cam.tz = -1500; cam.dist = 1300; cam.yaw = -Math.PI / 2; camTarget = { tx: 440, tz: -1180, dist: 700 }; startAudio(); }
       // a slow pass over the hedges toward the ruins
       if (!params.get('cam')) { cam.yaw = -Math.PI / 2 + Math.sin(flyT * 0.05) * 0.5; cam.tx = 360 + Math.sin(flyT * 0.03) * 300; cam.tz = 400 - flyT * 4 % 1200; cam.dist = 240; }
@@ -368,8 +373,10 @@ const scenes = {
       const brief = ['Seit sechs Wochen kämpft sich die US-Armee durch das Bocage.', 'Saint-Lô liegt in Trümmern, doch die Deutschen halten die', 'Höhen und die Vire-Brücke. Nimm die Stadt.'];
       brief.forEach((l, i) => HUD.text(ctx, l, x, H * 0.2 + 186 + i * 24, 17, '#e8e1cc', 'left', HUD.FONT_M, '400'));
       CONTROLS.forEach((c, i) => HUD.text(ctx, c, x, H * 0.2 + 290 + i * 24, 15, '#bdb59b', 'left', HUD.FONT_M, '400'));
+      HUD.text(ctx, 'SCHWIERIGKEIT:', x, H * 0.2 + 425, 15, '#bdb59b', 'left', HUD.FONT_T, '600');
+      DIFF.forEach((d, i) => HUD.text(ctx, `${i + 1} ${d.name}`, x + 130 + i * 120, H * 0.2 + 425, 15, i === difficulty ? '#ffe08a' : '#8f8975', 'left', HUD.FONT_T, i === difficulty ? '700' : '400'));
       const blink = 0.6 + 0.4 * Math.sin(flyT * 3);
-      ctx.globalAlpha = blink; HUD.text(ctx, 'ENTER ODER KLICK – ANGRIFF BEGINNEN', x, H * 0.2 + 430, 22, '#ffe08a', 'left', HUD.FONT_T, '700'); ctx.globalAlpha = 1;
+      ctx.globalAlpha = blink; HUD.text(ctx, 'ENTER ODER KLICK – ANGRIFF BEGINNEN', x, H * 0.2 + 468, 22, '#ffe08a', 'left', HUD.FONT_T, '700'); ctx.globalAlpha = 1;
       HUD.text(ctx, 'Gelände: echte Höhendaten (EU-DEM). Straßen, Felder, Orte: nachgebildet. Texturen: Poly Haven (CC0).', W - 16, H - 14, 11, '#8f8975', 'right', HUD.FONT_M, '400');
     },
   },
