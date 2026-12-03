@@ -178,5 +178,26 @@ const Models = (() => {
     return { group: g, turret: tur, gun, muzzle: new THREE.Vector3(5.2, 2.35, 0), height: 2.7 };
   }
 
-  return { soldier, mg, sherman, panzer4 };
+  // P-47D Thunderbolt in olive drab with the black-and-white invasion stripes of June-August 1944
+  function p47() {
+    const od = [0.33, 0.33, 0.21], w = [0.86, 0.85, 0.8], k = [0.08, 0.08, 0.08], p = [];
+    p.push(cyl(0.72, 0.6, 9.2, 12, -0.4, 0, 0, od, 0, Math.PI / 2));                  // fuselage
+    p.push(cyl(0.88, 0.8, 1.6, 14, 4.6, 0, 0, od, 0, Math.PI / 2));                   // cowling
+    p.push(cyl(0.35, 0.6, 2.2, 10, -5.9, 0.15, 0, od, 0, Math.PI / 2));               // tail cone
+    p.push(box(1.6, 0.45, 0.7, 1.0, 0.75, 0, [0.25, 0.3, 0.32]));                       // canopy
+    // wings: olive outboard, five stripes inboard
+    for (const sd of [-1, 1]) {
+      p.push(box(2.3, 0.22, 3.4, 1.2, -0.3, sd * 4.8, od));
+      for (let i = 0; i < 5; i++) p.push(box(2.3, 0.23, 0.52, 1.2, -0.3, sd * (0.75 + i * 0.52 + 0.26), i % 2 ? w : k));
+      p.push(box(1.4, 0.18, 2.2, -5.9, 0.25, sd * 1.4, od));                            // tailplane
+    }
+    for (let i = 0; i < 5; i++) p.push(cyl(0.66, 0.66, 0.42, 12, -3.0 - i * 0.42, 0, 0, i % 2 ? w : k, 0, Math.PI / 2)); // fuselage bands
+    p.push(box(1.6, 1.7, 0.14, -6.2, 1.0, 0, od));                                      // fin
+    p.push(box(0.12, 3.6, 0.22, 5.45, 0, 0, [0.12, 0.12, 0.12]));                       // propeller blur
+    p.push(box(0.12, 0.22, 3.6, 5.45, 0, 0, [0.12, 0.12, 0.12]));
+    const g = new THREE.Mesh(merge(p), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.25 }));
+    g.castShadow = true;
+    return g;
+  }
+  return { soldier, mg, sherman, panzer4, p47 };
 })();

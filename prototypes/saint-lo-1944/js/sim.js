@@ -20,6 +20,19 @@ const Sim = (() => {
     return tab[3];
   }
   const ENEMY = { us: 'de', de: 'us' };
+  // what holding a node is worth, beyond the ground itself (shown under its name)
+  const BONUS = {
+    h122: { text: 'Artilleriebeobachtung: Feuer schneller bereit', arty: 0.6 },
+    mesnil: { text: 'Höhenrücken: Artilleriebeobachtung', arty: 0.8 },
+    bridge: { text: 'Vire-Übergang: +Nachschub', supply: 0.8 },
+    madeleine: { text: 'Straße nach Bayeux: +Nachschub', supply: 0.6 },
+    rampan: { text: 'Weiler: +Nachschub', supply: 0.35 },
+    sgm: { text: 'Dorf: +Nachschub', supply: 0.35 },
+  };
+  function artyFactor(side) {
+    let f = 1; for (const n of S.nodes) if (n.owner === side && n.connected && BONUS[n.id] && BONUS[n.id].arty) f *= BONUS[n.id].arty;
+    return f;
+  }
   let S;   // the whole simulation state lives here, so window.game.state can report it
 
   function nodeById(id) { return S.nodes.find(n => n.id === id); }
@@ -58,7 +71,8 @@ const Sim = (() => {
       nodes: M.nodes.map(n => ({ id: n.id, name: n.name, sub: n.sub, kind: n.kind, owner: n.owner, x: n.pos[0], z: n.pos[1],
         cap: n.owner === 'us' ? 1 : n.owner === 'de' ? -1 : 0, connected: true, cover: (M.cover[n.id] || []).map(c => ({ x: c[0], z: c[1], kind: c[2], by: 0 })) })),
       squads: [], wrecks: [], shells: [], smokes: [], corpses: [],
-      cooldown: { us: { arty: 10, smoke: 0 }, de: { arty: 40, smoke: 30 } },
+      cooldown: { us: { arty: 10, smoke: 0, air: 45 }, de: { arty: 40, smoke: 30, air: 1e9 } },
+      planes: [], alerts: [], alertAt: {},
       stats: { us: { lost: 0, killed: 0, tanksLost: 0 }, de: { lost: 0, killed: 0, tanksLost: 0 } },
       fx: [],       // one-step events for the renderer and audio: shots, hits, explosions
       log: [],      // messages for the HUD
@@ -175,7 +189,7 @@ const Sim = (() => {
   }
   function callArty(side, x, z) {
     if (S.cooldown[side].arty > 0) return false;
-    S.cooldown[side].arty = side === 'us' ? tune.arty_cooldown : tune.arty_cooldown * 1.35;
+    S.cooldown[side].arty = (side === 'us' ? tune.arty_cooldown : tune.arty_cooldown * 1.35) * artyFactor(side);
     const n = side === 'us' ? tune.arty_shells : Math.round(tune.arty_shells * 0.7);
     for (let i = 0; i < n; i++) {
       const a = rng() * 6.283, r = Math.sqrt(rng()) * tune.arty_radius;
@@ -184,6 +198,54 @@ const Sim = (() => {
     S.fx.push({ k: 'radio', side, x, z });
     return true;
   }
+  // P-47 Thunderbolt fighter-bombers: the Allies owned the sky over Normandy. A pass along a
+  // line through the target: two rockets at the aim point, .50 calibre strafing along the run.
+  function callAir(side, x, z, dirx = 0, dirz = 1) {
+    if (S.cooldown[side].air > 0) return false;
+    S.cooldown[side].air = tune.air_cooldown;
+    const L = Math.hypot(dirx, dirz) || 1; dirx /= L; dirz /= L;
+    S.planes.push({ side, x: x - dirx * 2600, z: z - dirz * 2600, dx: dirx, dz: dirz, tx: x, tz: z, t: 0, fired: 0, strafe: 0 });
+    S.fx.push({ k: 'radio', side, x, z });
+    say(side, 'Jabos angefordert – P-47 im Anflug');
+    return true;
+  }
+  function planes(dt) {
+    for (const pl of S.planes) {
+      const v = 150; pl.x += pl.dx * v * dt; pl.z += pl.dz * v * dt; pl.t += dt;
+      const along = (pl.x - pl.tx) * pl.dx + (pl.z - pl.tz) * pl.dz;   // negative before the target
+      if (along > -420 && along < 60) {                                // strafing run
+        pl.strafe -= dt;
+        if (pl.strafe <= 0) {
+          pl.strafe = 0.12;
+          const hx = pl.x + pl.dx * 260 + (rng() - 0.5) * 14, hz = pl.z + pl.dz * 260 + (rng() - 0.5) * 14;
+          S.fx.push({ k: 'strafe', x: hx, z: hz, px: pl.x, pz: pl.z });
+          for (const o of S.squads) if (o.side !== pl.side && Math.hypot(o.x - hx, o.z - hz) < 22) {
+            suppress(o, 0.12);
+            if (o.type !== 'tank') { if (rng() < 0.05 * coverOf(o)) killMan(o); }
+            else if (rng() < 0.01) o.hp = Math.max(0, o.hp - 1);
+          }
+        }
+      }
+      if (!pl.fired && along > -330) {
+        pl.fired = 1;
+        for (const k of [-1, 1]) S.shells.push({ side: pl.side, x: pl.tx + k * 9 * -pl.dz + (rng() - 0.5) * 20, z: pl.tz + k * 9 * pl.dx + (rng() - 0.5) * 20, t: S.t + 1.6 + k * 0.1, kind: 'rocket' });
+      }
+    }
+    S.planes = S.planes.filter(pl => pl.t < 40);
+  }
+  // an enemy closing on one of your nodes raises an alert (once a minute per node)
+  function alerts() {
+    for (const n of S.nodes) {
+      if (n.owner === 'neutral') continue;
+      const foe = ENEMY[n.owner];
+      if ((S.alertAt[n.id] || -99) > S.t - 60) continue;
+      if (S.squads.some(q => q.side === foe && Math.hypot(q.x - n.x, q.z - n.z) < 330)) {
+        S.alertAt[n.id] = S.t;
+        if (n.owner === 'us') { S.alerts.push({ node: n.id, t: S.t, x: n.x, z: n.z }); say('us', `${n.name} wird angegriffen!`); S.fx.push({ k: 'alarm' }); }
+      }
+    }
+  }
+
   function callSmoke(side, x, z) {
     if (S.cooldown[side].smoke > 0) return false;
     S.cooldown[side].smoke = tune.smoke_cooldown;
@@ -196,7 +258,8 @@ const Sim = (() => {
   function step(dt) {
     if (S.over) return;
     S.t += dt;
-    for (const s of ['us', 'de']) { S.cooldown[s].arty = Math.max(0, S.cooldown[s].arty - dt); S.cooldown[s].smoke = Math.max(0, S.cooldown[s].smoke - dt); }
+    for (const s of ['us', 'de']) for (const k of ['arty', 'smoke', 'air']) S.cooldown[s][k] = Math.max(0, S.cooldown[s][k] - dt);
+    planes(dt); alerts();
     supply(dt);
     for (const sq of S.squads) if (alive(sq)) { move(sq, dt); formation(sq, dt); }
     for (const sq of S.squads) if (alive(sq)) fight(sq, dt);
@@ -227,7 +290,8 @@ const Sim = (() => {
       while (q.length) { const u = q.shift(); for (const v of neighbours(u)) if (!seen.has(v) && nodeById(v).owner === side) { seen.add(v); q.push(v); } }
       let held = 0;
       for (const n of S.nodes) if (n.owner === side) { const was = n.connected; n.connected = seen.has(n.id); if (n.connected) held++; if (was && !n.connected) say(side, `${n.name} eingekesselt – kein Nachschub`); }
-      const rate = (tune.supply_base + tune.supply_per_node * Math.max(0, held - 1)) * (side === 'de' ? tune.ai_supply_mult : 1);
+      let bonus = 0; for (const n of S.nodes) if (n.owner === side && n.connected && BONUS[n.id] && BONUS[n.id].supply) bonus += BONUS[n.id].supply;
+      const rate = (tune.supply_base + tune.supply_per_node * Math.max(0, held - 1) + bonus) * (side === 'de' ? tune.ai_supply_mult : 1);
       S.supply[side] = Math.min(999, S.supply[side] + rate * dt);
     }
   }
@@ -474,7 +538,7 @@ const Sim = (() => {
     for (const sh of S.shells) {
       if (sh.t > S.t) { rest.push(sh); continue; }
       if (sh.kind === 'smoke') { S.smokes.push({ x: sh.x, z: sh.z, r: 38, until: S.t + tune.smoke_time, born: S.t }); S.fx.push({ k: 'smoke', x: sh.x, z: sh.z }); continue; }
-      const big = sh.kind === 'he105';
+      const big = sh.kind === 'he105' || sh.kind === 'rocket';
       S.fx.push({ k: 'shell', x: sh.x, z: sh.z, big });
       blast(sh.x, sh.z, big ? 9 : 6, big ? 35 : 22, big ? 0.7 : 0.5, sh.side, big);
     }
@@ -507,7 +571,7 @@ const Sim = (() => {
   }
 
   return {
-    TYPES, reset, step, send, buy, callArty, callSmoke, orderRetreat, alive, menAlive, strength, route, neighbours, nodeById, say,
+    TYPES, BONUS, reset, step, send, buy, callArty, callSmoke, callAir, orderRetreat, alive, menAlive, strength, route, neighbours, nodeById, say,
     get S() { return S; }, ENEMY,
   };
 })();

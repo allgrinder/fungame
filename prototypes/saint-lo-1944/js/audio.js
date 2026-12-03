@@ -47,6 +47,14 @@ const Sound = (() => {
       case 'clang': { const o = ac.createOscillator(), g = ac.createGain(); o.type = 'triangle'; o.frequency.value = 900 + Math.random() * 300; g.gain.setValueAtTime(0.25 * L, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.4); o.connect(g).connect(out); o.start(t); o.stop(t + 0.4); break; }
       case 'whistle': { const o = ac.createOscillator(), g = ac.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(1400, t); o.frequency.exponentialRampToValueAtTime(500, t + 1.1); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.06 * L, t + 0.5); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.1); o.connect(g).connect(out); o.start(t); o.stop(t + 1.2); break; }
       case 'ui': { const o = ac.createOscillator(), g = ac.createGain(); o.type = 'square'; o.frequency.value = extra.f || 660; g.gain.setValueAtTime(0.05, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.09); o.connect(g).connect(out); o.start(t); o.stop(t + 0.1); break; }
+      case 'plane': {   // a radial engine roaring in, overhead, and away: rising then falling pitch
+        const o = ac.createOscillator(), f = ac.createBiquadFilter(), g = ac.createGain();
+        o.type = 'sawtooth'; o.frequency.setValueAtTime(70, t); o.frequency.linearRampToValueAtTime(95, t + 15); o.frequency.linearRampToValueAtTime(58, t + 24);
+        f.type = 'lowpass'; f.frequency.value = 700;
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.16, t + 15); g.gain.exponentialRampToValueAtTime(0.0001, t + 25);
+        o.connect(f).connect(g).connect(out); o.start(t); o.stop(t + 25);
+        noise(t + 12, 6, 900, 300, 0.6, 0.25, 0); break;
+      }
       case 'radio': noise(t, 0.35, 2400, 1800, 4, 0.08, 0, 'bandpass'); noise(t + 0.4, 0.3, 2200, 1600, 4, 0.06, 0, 'bandpass'); break;
     }
   }

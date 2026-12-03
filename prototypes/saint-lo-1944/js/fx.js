@@ -58,7 +58,10 @@ const FX = (() => {
           const c0 = p.c0, c1 = p.c1 || p.c0;
           col[k * 4] = c0[0] + (c1[0] - c0[0]) * t; col[k * 4 + 1] = c0[1] + (c1[1] - c0[1]) * t; col[k * 4 + 2] = c0[2] + (c1[2] - c0[2]) * t;
           const fadeIn = Math.min(1, p.age / (p.fin || 0.05));
-          col[k * 4 + 3] = p.a * fadeIn * (1 - Math.pow(t, p.fexp || 1.5));
+          // soft contact with the ground: a puff fades where it would cut into the terrain
+          const sz = p.s0 + (p.s1 - p.s0) * Math.sqrt(t), above = p.y - World.height(p.x, p.z);
+          const soft = additive ? 1 : Math.min(1, Math.max(0, above / (sz * 0.45) + 0.15));
+          col[k * 4 + 3] = p.a * fadeIn * soft * (1 - Math.pow(t, p.fexp || 1.5));
           size[k] = p.s0 + (p.s1 - p.s0) * Math.sqrt(t);
           k++;
         }

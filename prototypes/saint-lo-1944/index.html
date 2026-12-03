@@ -17,7 +17,7 @@
   #bar .lab { font-size: 10px; letter-spacing: 1.2px; line-height: 1.1; color: #a59f8a; margin-right: 6px; }
   #bar .val { font-size: 22px; font-weight: 700; min-width: 44px; text-align: right; color: #f2ecd8; }
   #bar button { white-space: nowrap; font: 600 13px "Oswald","Bahnschrift","Arial Narrow",sans-serif; letter-spacing: 0.5px; color: #f2ecd8; background: linear-gradient(#4a4b35,#34352a);
-    border: 1px solid #6b6a4f; padding: 6px 10px; cursor: pointer; position: relative; overflow: hidden; min-width: 44px; }
+    border: 1px solid #6b6a4f; padding: 5px 8px; cursor: pointer; position: relative; overflow: hidden; min-width: 44px; }
   #bar button:hover { background: linear-gradient(#5d5f43,#414232); }
   #bar button.on { background: linear-gradient(#8a7a3a,#5d5226); border-color: #d6bf6a; }
   #bar button:disabled { opacity: 0.45; cursor: default; }
@@ -36,12 +36,13 @@
     <button id="b_rifle" title="Taste 5">Schützengruppe<small>60 · Taste 5</small></button>
     <button id="b_mg" title="Taste 6">MG-Trupp<small>80 · Taste 6</small></button>
     <button id="b_tank" title="Taste 7">M4 Sherman<small>220 · Taste 7</small></button></div>
-  <div class="grp"><span class="lab">ANTEIL</span>
+  <div class="grp"><span class="lab">AN-<br>TEIL</span>
     <button id="s1">25%<small>1</small></button><button id="s2">50%<small>2</small></button><button id="s3">75%<small>3</small></button><button id="s4">100%<small>4</small></button></div>
   <div class="grp">
     <button id="b_arty">Artillerie<small>105 mm · F</small><span class="cd" id="cd_arty"></span></button>
     <button id="b_smoke">Nebel<small>N</small><span class="cd" id="cd_smoke"></span></button>
-    <button id="b_ret">Rückzug<small>R</small></button></div>
+    <button id="b_air">Jabos<small>P-47 · J</small><span class="cd" id="cd_air"></span></button>
+    <button id="b_ret">Rückzug<small>R</small></button><button id="b_speed">1×<small>Tempo · T</small></button></div>
 </div>
 <div id="hint"></div>
 <script src="vendor/three.js"></script>
@@ -59,7 +60,7 @@ const PIXEL = false;
 const FONT = '"Oswald","Bahnschrift","Arial Narrow",sans-serif';
 const TITLE = 'Saint-Lô 1944';
 const CONTROLS = ['Klick eigenes Dorf, dann Ziel: Truppen marschieren über die Straßen', '1–4: Anteil 25–100 %   5/6/7: Nachschub anfordern',
-  'F: Artillerie (Feuer)   N: Nebel   R: Rückzug   Tab: nächster Stützpunkt', 'WASD/Pfeile: Karte   Q/E: drehen   Mausrad: Zoom bis auf den Boden', 'P/Leertaste: Pause   M: Ton   G: Grafik'];
+  'F: Artillerie   N: Nebel   J: Jabos (P-47)   R: Rückzug   Tab: nächster Stützpunkt', 'WASD/Pfeile: Karte   Q/E: drehen   Mausrad: Zoom   C: zum Alarm', 'T: Tempo 1–2×   P/Leertaste: Pause   M: Ton   G: Grafik'];
 const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 }; // a check may inject one
 const CHEAP = params.get('render') === 'cheap'; // a headless shot or check: 3D draws cheap; players never see it
 let seed;
@@ -199,12 +200,12 @@ setQuality(quality);
 
 // ---- camera: an RTS view that tilts down to eye level as you zoom in -----------------------
 const cam = { tx: 300, tz: -1700, dist: 1100, yaw: -Math.PI / 2, ty: 0 };
-const CAM_MIN = 14, CAM_MAX = 3400;
+const CAM_MIN = 45, CAM_MAX = 3000;
 if (params.get('cam')) { const [x, z, d, y] = params.get('cam').split(',').map(Number); Object.assign(cam, { tx: x, tz: z, dist: d, yaw: y }); } // a view to look at
 let camTarget = null; // smooth fly-to
 function pitchFor(d) { // radians above the horizon
   const t = Math.min(1, Math.max(0, (Math.log(d) - Math.log(CAM_MIN)) / (Math.log(1500) - Math.log(CAM_MIN))));
-  return 0.13 + t * (0.98 - 0.13);
+  return 0.36 + t * (0.98 - 0.36);
 }
 function placeCamera() {
   cam.tx = Math.max(-World.SX / 2 + 150, Math.min(World.SX / 2 - 150, cam.tx));
@@ -296,10 +297,12 @@ function act(name) {
   if (name === 'rifle' || name === 'mg' || name === 'tank') { if (Sim.buy('us', name)) { tone(720); Sim.say('us', `${Sim.TYPES[name].us.name} trifft am Gefechtsstand ein`); } else tone(200); }
   if (name === 'arty') { ui.mode = ui.mode === 'arty' ? null : (S.cooldown.us.arty > 0 ? null : 'arty'); tone(500); }
   if (name === 'smoke') { ui.mode = ui.mode === 'smoke' ? null : (S.cooldown.us.smoke > 0 ? null : 'smoke'); tone(500); }
+  if (name === 'air') { ui.mode = ui.mode === 'air' ? null : (S.cooldown.us.air > 0 ? null : 'air'); tone(500); }
+  if (name === 'speed') { CONFIG.time_scale.value = tune.time_scale >= 2 ? 1 : tune.time_scale + 0.5; tone(640); }
   if (name === 'ret' && ui.sel) { const k = Sim.orderRetreat('us', ui.sel); if (k) Sim.say('us', `Rückzug aus ${Sim.nodeById(ui.sel).name}`); }
   if (name.startsWith('s')) { ui.share = [0.25, 0.5, 0.75, 1][+name[1] - 1]; tone(600); }
 }
-for (const [id, a] of [['b_rifle', 'rifle'], ['b_mg', 'mg'], ['b_tank', 'tank'], ['b_arty', 'arty'], ['b_smoke', 'smoke'], ['b_ret', 'ret'], ['s1', 's1'], ['s2', 's2'], ['s3', 's3'], ['s4', 's4']])
+for (const [id, a] of [['b_rifle', 'rifle'], ['b_mg', 'mg'], ['b_tank', 'tank'], ['b_arty', 'arty'], ['b_smoke', 'smoke'], ['b_air', 'air'], ['b_speed', 'speed'], ['b_ret', 'ret'], ['s1', 's1'], ['s2', 's2'], ['s3', 's3'], ['s4', 's4']])
   $(id).addEventListener('click', e => { e.stopPropagation(); startAudio(); act(a); });
 function updateBar() {
   const S = Sim.S;
@@ -311,6 +314,9 @@ function updateBar() {
   $('cd_arty').style.width = (100 * (1 - S.cooldown.us.arty / tune.arty_cooldown)) + '%';
   $('cd_smoke').style.width = (100 * (1 - S.cooldown.us.smoke / tune.smoke_cooldown)) + '%';
   $('b_arty').disabled = S.cooldown.us.arty > 0; $('b_smoke').disabled = S.cooldown.us.smoke > 0;
+  $('b_air').disabled = S.cooldown.us.air > 0; $('b_air').classList.toggle('on', ui.mode === 'air');
+  $('cd_air').style.width = (100 * (1 - S.cooldown.us.air / tune.air_cooldown)) + '%';
+  $('b_speed').firstChild.textContent = tune.time_scale + '×';
   $('b_ret').disabled = !ui.sel;
 }
 
@@ -374,6 +380,8 @@ const scenes = {
       if (pressed('Digit1')) act('s1'); if (pressed('Digit2')) act('s2'); if (pressed('Digit3')) act('s3'); if (pressed('Digit4')) act('s4');
       if (pressed('Digit5')) act('rifle'); if (pressed('Digit6')) act('mg'); if (pressed('Digit7')) act('tank');
       if (pressed('KeyF')) act('arty'); if (pressed('KeyN')) act('smoke'); if (pressed('KeyR')) act('ret');
+      if (pressed('KeyJ')) act('air'); if (pressed('KeyT')) act('speed');
+      if (pressed('KeyC') && state.alerts.length) { const a = state.alerts[state.alerts.length - 1]; camTarget = { tx: a.x, tz: a.z + 120, dist: Math.min(cam.dist, 700) }; }
       if (pressed('KeyG')) { setQuality((quality + 1) % 4); Sim.say('us', `Grafik: ${['niedrig', 'mittel', 'hoch', 'sehr hoch'][quality]}`); }
       if (pressed('Tab')) {
         const own = state.nodes.filter(n => n.owner === 'us').sort((a, b) => b.z - a.z); const i = own.findIndex(n => n.id === ui.sel);
@@ -420,7 +428,9 @@ function drawTop() {
   HUD.text(ctx, `GEFECHT ${m}:${String(s).padStart(2, '0')}`, 22, 46, 20, '#f2ecd8', 'left', HUD.FONT_T, '700');
   const own = state.nodes.filter(n => n.owner === 'us').length, foe = state.nodes.filter(n => n.owner === 'de').length;
   HUD.text(ctx, `${own} : ${foe}`, 192, 25, 13, '#f2ecd8', 'right', HUD.FONT_T, '700');
-  if (ui.mode) text(ui.mode === 'arty' ? 'ARTILLERIE: Ziel anklicken (Rechtsklick bricht ab)' : 'NEBEL: Ziel anklicken (Rechtsklick bricht ab)', W / 2, 92, 18, '#ffe08a');
+  if (ui.mode) text({ arty: 'ARTILLERIE: Ziel anklicken (Rechtsklick bricht ab)', smoke: 'NEBEL: Ziel anklicken (Rechtsklick bricht ab)', air: 'JABOS: Ziel anklicken – Anflug kommt von hinter der Kamera' }[ui.mode], W / 2, 92, 18, '#ffe08a');
+  const al = state.alerts[state.alerts.length - 1];
+  if (al && state.t - al.t < 12 && !ui.mode) text(`ALARM: ${Sim.nodeById(al.node).name}  –  C: hinspringen`, W / 2, 118, 17, '#ff9a7a');
   else if (ui.sel) { const n = Sim.nodeById(ui.sel); text(`${n.name} gewählt · Ziel anklicken · ${Math.round(ui.share * 100)} % marschieren`, W / 2, 92, 16, '#f2ecd8'); }
 }
 function nodeUnderMouse(x, y) {
@@ -437,7 +447,11 @@ function handleClicks() {
     }
     if (ui.mode) {
       const g = groundAt(c.x, c.y);
-      if (g) { const ok = ui.mode === 'arty' ? Sim.callArty('us', g.x, g.z) : Sim.callSmoke('us', g.x, g.z); if (ok) { Sim.say('us', ui.mode === 'arty' ? 'Feuerauftrag an die Batterie – Einschlag in Kürze' : 'Nebel angefordert'); Sound.play('whistle', 300, 0); } }
+      if (g) {
+        let ok;
+        if (ui.mode === 'air') ok = Sim.callAir('us', g.x, g.z, g.x - camera.position.x, g.z - camera.position.z);   // the run comes in over your shoulder
+        else { ok = ui.mode === 'arty' ? Sim.callArty('us', g.x, g.z) : Sim.callSmoke('us', g.x, g.z); if (ok) { Sim.say('us', ui.mode === 'arty' ? 'Feuerauftrag an die Batterie – Einschlag in Kürze' : 'Nebel angefordert'); Sound.play('whistle', 300, 0); } }
+      }
       ui.mode = null; continue;
     }
     const id = nodeUnderMouse(c.x, c.y);

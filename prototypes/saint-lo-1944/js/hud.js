@@ -117,6 +117,8 @@ const HUD = (() => {
       emblem(c, p.x, p.y, r, n.owner);
       text(c, n.name.toUpperCase(), p.x, p.y + r + 14, 13, C.ink, 'center', FONT_T, '600');
       let ly = p.y + r + 29;
+      const bn = Sim.BONUS[n.id];
+      if (bn && (ui.sel === n.id || ui.hover === n.id || camState.dist < 900)) { text(c, bn.text, p.x, ly, 10, '#d9c98f', 'center', FONT_T, '400'); ly += 12; }
       if (n.contested) { text(c, 'UMKÄMPFT', p.x, ly, 11, '#ffcf3a', 'center', FONT_T, '700'); ly += 13; }
       else if (n.owner !== 'neutral' && !n.connected) { text(c, 'EINGEKESSELT', p.x, ly, 11, '#ff7a5c', 'center', FONT_T, '700'); ly += 13; }
       // garrison composition
@@ -126,10 +128,10 @@ const HUD = (() => {
     }
     // ability cursor
     if (ui.mode && ui.ground) {
-      const r = ui.mode === 'arty' ? tune.arty_radius : 50;
+      const r = ui.mode === 'arty' ? tune.arty_radius : ui.mode === 'air' ? 30 : 50;
       c.beginPath();
       for (let i = 0; i <= 40; i++) { const a = i / 40 * Math.PI * 2, x = ui.ground.x + Math.cos(a) * r, z = ui.ground.z + Math.sin(a) * r; const p = project(cam, x, World.height(x, z) + 1, z); i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y); }
-      c.strokeStyle = ui.mode === 'arty' ? 'rgba(255,120,80,0.9)' : 'rgba(230,230,230,0.9)'; c.lineWidth = 2; c.setLineDash([6, 4]); c.stroke(); c.setLineDash([]);
+      c.strokeStyle = ui.mode === 'arty' ? 'rgba(255,120,80,0.9)' : ui.mode === 'air' ? 'rgba(140,190,255,0.95)' : 'rgba(230,230,230,0.9)'; c.lineWidth = 2; c.setLineDash([6, 4]); c.stroke(); c.setLineDash([]);
     }
     drawMini(c, S, camState);
     drawLog(c, S);
@@ -143,6 +145,8 @@ const HUD = (() => {
     c.lineWidth = 1.5; c.strokeStyle = 'rgba(240,230,200,0.5)';
     for (const e of M.edges) { c.beginPath(); e.path.forEach(([x, z], i) => { const [px, py] = P(x, z); i ? c.lineTo(px, py) : c.moveTo(px, py); }); c.stroke(); }
     for (const sq of S.squads) { const [px, py] = P(sq.x, sq.z); c.fillStyle = sq.side === 'us' ? C.us : C.de; c.fillRect(px - 1.5, py - 1.5, 3, 3); }
+    for (const a of S.alerts) { const age = S.t - a.t; if (age > 10) continue; const [px, py] = P(a.x, a.z); c.beginPath(); c.arc(px, py, 6 + (age * 14) % 18, 0, 7); c.strokeStyle = `rgba(255,120,90,${1 - ((age * 14) % 18) / 18})`; c.lineWidth = 2; c.stroke(); }
+    for (const pl of S.planes) { const [px, py] = P(pl.x, pl.z); c.fillStyle = '#f2ecd8'; c.fillRect(px - 3, py - 1, 6, 2); }
     for (const n of S.nodes) { const [px, py] = P(n.x, n.z); c.beginPath(); c.arc(px, py, 4.5, 0, 7); c.fillStyle = n.owner === 'us' ? C.us : n.owner === 'de' ? C.de : C.neutral; c.fill(); c.strokeStyle = '#111'; c.lineWidth = 1; c.stroke(); }
     // the view
     const [cx, cy] = P(cs.tx, cs.tz); c.save(); c.translate(cx, cy); c.rotate(-cs.yaw + Math.PI / 2);

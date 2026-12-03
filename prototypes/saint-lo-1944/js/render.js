@@ -5,7 +5,7 @@
 // one-step events into effects and sound.
 'use strict';
 const Units = (() => {
-  let scene, sold = {}, mgs = {}, tanks = new Map(), wrecks = [], cap = 900;
+  let scene, sold = {}, mgs = {}, tanks = new Map(), wrecks = [], cap = 900, planesM = new Map();
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), s3 = new THREE.Vector3(), col = new THREE.Color();
   let vr0 = 5; const vr = () => { vr0 = (vr0 * 1664525 + 1013904223) >>> 0; return vr0 / 4294967296; };
   function init(sc) {
@@ -97,6 +97,21 @@ const Units = (() => {
       tk.turret.rotation.y = -sq.turret;
       if (sq.moving && vr() < 0.35) FX.dust(x - ca * L, z - sa * L);
     }
+    // fighter-bombers
+    const live = new Set();
+    for (const pl of S.planes) {
+      live.add(pl);
+      let m = planesM.get(pl);
+      if (!m) { m = Models.p47(); scene.add(m); planesM.set(pl, m); Sound.play('plane', 0, 0); }
+      const along = (pl.x - pl.tx) * pl.dx + (pl.z - pl.tz) * pl.dz;
+      const alt = along < -900 ? 180 : along < 0 ? 60 + (-along / 900) * 120 : 60 + along * 0.35;
+      const gy = World.height(pl.x, pl.z);
+      m.position.set(pl.x, gy + alt, pl.z);
+      m.rotation.set(0, 0, 0); m.rotateY(-Math.atan2(pl.dz, pl.dx));
+      m.rotateZ(along < -900 ? -0.12 : along < 0 ? -0.18 : 0.25); m.rotateX(Math.sin(pl.t * 0.7) * 0.15);
+      m.scale.setScalar(Math.max(1.6, scale));
+    }
+    for (const [pl, m] of planesM) if (!live.has(pl)) { scene.remove(m); planesM.delete(pl); }
     for (const [id, tk] of tanks) if (!seen.has(id)) {
       // leave a burnt-out wreck where it died
       tk.group.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); o.material.color = new THREE.Color(0.22, 0.2, 0.18); o.material.map = o.material.map; } });
@@ -149,6 +164,11 @@ const Units = (() => {
         case 'smoke': FX.smokeScreen(ev.x, ev.z); Sound.play('at', dist(ev.x, ev.z), 0); break;
         case 'brewup': FX.brewup(ev.x, ev.z); Sound.play('shell', dist(ev.x, ev.z), 0); break;
         case 'radio': Sound.play('radio', 0, 0); break;
+        case 'strafe':
+          A.set(ev.px, World.height(ev.px, ev.pz) + 70, ev.pz); B.set(ev.x, World.height(ev.x, ev.z), ev.z);
+          FX.tracer(A.clone(), B.clone(), [1, 0.8, 0.5], 900, 25); FX.dust(ev.x, ev.z, 0.5); FX.dust(ev.x + 3, ev.z - 2, 0.4);
+          if (vr() < 0.3) Sound.play('mg_us', dist(ev.x, ev.z), 0); break;
+        case 'alarm': Sound.play('ui', 0, 0, { f: 220 }); break;
         case 'captured': Sound.play('ui', 0, 0, { f: ev.side === 'us' ? 880 : 330 }); break;
       }
     }

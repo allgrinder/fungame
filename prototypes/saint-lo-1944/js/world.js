@@ -85,6 +85,11 @@ const World = (() => {
     scarDirty = true;
   }
 
+  const CLOUD = { value: 0 };   // drifting cloud shadows, shared by the ground and the foliage
+  const GLSL_CLOUD = `uniform float uCloud;
+    float cloudShade(vec2 xz){ vec2 q = xz * 0.0016 + vec2(uCloud * 0.012, uCloud * 0.006);
+      float c = vnoise(vec3(q, 0.0)) * 0.65 + vnoise(vec3(q * 2.7, 1.0)) * 0.35;
+      return 1.0 - smoothstep(0.5, 0.72, c) * 0.34; }`;
   const GLSL_NOISE = `
     float hash3(vec3 p){ p = fract(p*0.3183099+vec3(.1,.2,.3)); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
     float vnoise(vec3 x){ vec3 i=floor(x), f=fract(x); f=f*f*(3.0-2.0*f);
@@ -103,13 +108,14 @@ const World = (() => {
       rubD: { value: tex(T.rubble_d, true) }, rubN: { value: tex(T.rubble_n, true, false) },
     };
     mat.onBeforeCompile = sh => {
-      Object.assign(sh.uniforms, U);
+      Object.assign(sh.uniforms, U); sh.uniforms.uCloud = CLOUD;
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vWXZ;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWXZ = (modelMatrix * vec4(transformed,1.0)).xz;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
         varying vec2 vWXZ;
         uniform sampler2D maskMap, scarMap, grassD, grassN, dirtD, dirtN, gravD, gravN, rubD, rubN;
         ${GLSL_NOISE}
+        ${GLSL_CLOUD}
         vec3 detN; float roadW;`)
         .replace('#include <map_fragment>', `
           vec4 macro = texture2D(map, vMapUv);
@@ -132,7 +138,7 @@ const World = (() => {
           float far = vnoise(vec3(vWXZ * 0.004, 0.0));
           col *= (0.9 + 0.2 * far) * 1.32;
           float lc = dot(col, vec3(0.333)); col = mix(vec3(lc), col, 1.18);
-          diffuseColor.rgb *= col;
+          diffuseColor.rgb *= col * cloudShade(vWXZ);
           roadW = mk.r;
           vec3 nG = texture2D(grassN, uvA).xyz * 2.0 - 1.0;
           vec3 nD = texture2D(dirtN, uvA).xyz * 2.0 - 1.0;
@@ -158,12 +164,13 @@ const World = (() => {
             wpp = instanceMatrix * wpp;
           #endif
           vWP = (modelMatrix * wpp).xyz;`);
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vWP;\n${GLSL_NOISE}`)
+      sh.uniforms.uCloud = CLOUD;
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vWP;\n${GLSL_NOISE}\n${GLSL_CLOUD}`)
         .replace('#include <color_fragment>', `#include <color_fragment>
           float lf = vnoise(vWP * 1.7) * 0.6 + vnoise(vWP * 4.3) * 0.4;
           float big = vnoise(vWP * 0.12);
           diffuseColor.rgb *= 0.62 + 0.62 * lf;
-          diffuseColor.rgb *= mix(vec3(0.92, 1.0, 0.86), vec3(1.08, 1.02, 0.9), big);`)
+          diffuseColor.rgb *= mix(vec3(0.92, 1.0, 0.86), vec3(1.08, 1.02, 0.9), big) * cloudShade(vWP.xz);`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
           vec3 pn = vec3(vnoise(vWP*2.1)-0.5, vnoise(vWP*2.1+7.1)-0.5, vnoise(vWP*2.1+3.3)-0.5);
           normal = normalize(normal + (viewMatrix * vec4(pn, 0.0)).xyz * 1.4);`);
@@ -656,6 +663,7 @@ const World = (() => {
   }
   function update(t) {
     if (riverMat) riverMat.userData.time.value = t;
+    CLOUD.value = t;
     if (scarDirty) { scarTex.needsUpdate = true; scarDirty = false; }
   }
   return { M, SX, SY, height, inside, los, coverAt, scar, build, update, updateNear, updateLOD, merge, paint, lumpy, canvasTex, boxUV };
