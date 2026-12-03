@@ -72,7 +72,7 @@ const Sim = (() => {
         cap: n.owner === 'us' ? 1 : n.owner === 'de' ? -1 : 0, connected: true, cover: (M.cover[n.id] || []).map(c => ({ x: c[0], z: c[1], kind: c[2], by: 0 })) })),
       squads: [], wrecks: [], shells: [], smokes: [], corpses: [],
       cooldown: { us: { arty: 10, smoke: 0, air: 45 }, de: { arty: 40, smoke: 30, air: 1e9 } },
-      planes: [], alerts: [], alertAt: {},
+      planes: [], alerts: [], alertAt: {}, dom: { us: null, de: null },
       stats: { us: { lost: 0, killed: 0, tanksLost: 0 }, de: { lost: 0, killed: 0, tanksLost: 0 } },
       fx: [],       // one-step events for the renderer and audio: shots, hits, explosions
       log: [],      // messages for the HUD
@@ -279,6 +279,14 @@ const Sim = (() => {
     if (hqDE.owner === 'us') S.over = 'win';
     else if (hqUS.owner === 'de') S.over = 'lose';
     else if (!S.nodes.some(n => n.owner === 'us') ) S.over = 'lose';
+    // dominance: hold most of the map long enough and the other side's front gives way
+    for (const side of ['us', 'de']) {
+      const held = S.nodes.filter(n => n.owner === side).length;
+      if (held >= tune.dominance_nodes) {
+        if (S.dom[side] === null) { S.dom[side] = S.t; say(side, side === 'us' ? `Überlegenheit: ${held} Stützpunkte – halten!` : `Der Feind hält ${held} Stützpunkte!`); }
+        if (S.t - S.dom[side] >= tune.dominance_time) S.over = side === 'us' ? 'win' : 'lose';
+      } else S.dom[side] = null;
+    }
   }
 
   function supply(dt) {

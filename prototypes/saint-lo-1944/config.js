@@ -37,6 +37,8 @@ window.CONFIG = {
   cover_building: { value: 0.25, min: 0.05, max: 1, step: 0.05 },
   moving_penalty: { value: 1.35, min: 1, max: 3, step: 0.05 },     // hit multiplier on troops moving in the open
   out_of_supply: { value: 0.55, min: 0.1, max: 1, step: 0.05 },    // fire multiplier when cut off from the HQ
+  dominance_nodes: { value: 6, min: 4, max: 8, step: 1 },          // nodes to hold for a win on points
+  dominance_time: { value: 120, min: 30, max: 600, step: 10 },     // s they must be held
   capture_time: { value: 10, min: 3, max: 60, step: 1 },           // s for a full squad to take a node
 
   // ---- Feuerunterstützung (fire support) ----

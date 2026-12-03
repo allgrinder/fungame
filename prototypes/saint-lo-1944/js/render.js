@@ -174,6 +174,57 @@ const Units = (() => {
     }
     S.fx.length = 0;
   }
+  // a flag on every node: the Stars and Stripes for the Americans, a field-grey pennant with the
+  // Balkenkreuz for the Germans (no Nazi flag), a bare pole while it is no one's
+  const flags = new Map();
+  function flagTex(side) {
+    return World.canvasTex(128, 80, (g, w, h) => {
+      if (side === 'us') {
+        for (let i = 0; i < 13; i++) { g.fillStyle = i % 2 ? '#f1eee4' : '#a8282c'; g.fillRect(0, i * h / 13, w, h / 13 + 1); }
+        g.fillStyle = '#2a3263'; g.fillRect(0, 0, w * 0.42, h * 7 / 13);
+        g.fillStyle = '#f1eee4'; for (let r = 0; r < 6; r++) for (let c = 0; c < 8; c++) g.fillRect(3 + c * 6.3, 3 + r * 6.6, 2.2, 2.2);
+      } else {
+        g.fillStyle = '#5d625a'; g.fillRect(0, 0, w, h);
+        g.fillStyle = '#f1eee4'; g.fillRect(w / 2 - 24, h / 2 - 7, 48, 14); g.fillRect(w / 2 - 7, h / 2 - 24, 14, 48);
+        g.fillStyle = '#111'; g.fillRect(w / 2 - 19, h / 2 - 3.5, 38, 7); g.fillRect(w / 2 - 3.5, h / 2 - 19, 7, 38);
+      }
+    }, false);
+  }
+  const FT = {};
+  function flagsUpdate(S, t, camDist) {
+    if (!FT.us) { FT.us = flagTex('us'); FT.de = flagTex('de'); }
+    const k = Math.max(1, camDist / 220);
+    for (const n of S.nodes) {
+      let f = flags.get(n.id);
+      if (!f) {
+        const grp = new THREE.Group();
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, 10, 6), new THREE.MeshStandardMaterial({ color: 0x4a3c2c, roughness: 0.8 }));
+        pole.position.y = 5; pole.castShadow = true; grp.add(pole);
+        const geo = new THREE.PlaneGeometry(3.6, 2.2, 12, 4); geo.translate(1.8, 0, 0);
+        const cloth = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.9 }));
+        cloth.position.y = 8.7; cloth.castShadow = true; grp.add(cloth);
+        const fx = n.x - 20, fz = n.z - 22;
+        grp.position.set(fx, World.height(fx, fz), fz);
+        scene.add(grp); f = { grp, cloth, base: geo.attributes.position.array.slice(), owner: null };
+        flags.set(n.id, f);
+      }
+      if (f.owner !== n.owner) {
+        f.owner = n.owner; f.cloth.visible = n.owner !== 'neutral';
+        if (n.owner !== 'neutral') { f.cloth.material.map = FT[n.owner]; f.cloth.material.needsUpdate = true; }
+      }
+      // the cloth climbs the pole as a capture fills, and flutters in the westerly breeze
+      f.cloth.position.y = 1.8 + 6.9 * Math.min(1, Math.abs(n.cap));
+      const P = f.cloth.geometry.attributes.position, B = f.base;
+      for (let i = 0; i < P.count; i++) {
+        const x = B[i * 3], y = B[i * 3 + 1];
+        P.setZ(i, Math.sin(x * 1.7 - t * 5 + y * 0.6) * 0.28 * (x / 3.6));
+        P.setY(i, y - (x / 3.6) * 0.25);
+      }
+      P.needsUpdate = true; f.cloth.geometry.computeVertexNormals();
+      f.grp.scale.setScalar(k); f.grp.rotation.y = 0.6;
+    }
+  }
+
   // supply lorries driving from each HQ to the nodes it still reaches: the supply line made visible
   const trucks = []; let truckT = 0;
   function trucksUpdate(S, dt) {
@@ -225,5 +276,5 @@ const Units = (() => {
     for (const tk of wrecks) scene.remove(tk.group);
     tanks.clear(); wrecks = [];
   }
-  return { init, sync, events, setScale, clear, trucksUpdate, get trucks() { return trucks; }, get scale() { return scale; } };
+  return { init, sync, events, setScale, clear, trucksUpdate, flagsUpdate, get trucks() { return trucks; }, get scale() { return scale; } };
 })();
